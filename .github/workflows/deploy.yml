@@ -9,6 +9,12 @@ on:
       - development
   workflow_dispatch:
 
+# Cegah build tumpang-tindih: push berikutnya membatalkan run yang masih jalan,
+# sehingga Coolify tidak pernah dipicu oleh build yang sudah kedaluwarsa.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   IMAGE_NAME: ghcr.io/${{ github.repository }}
 
@@ -78,8 +84,10 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      # Hanya deploy dari branch default (tempat tag `latest` benar-benar di-push).
       - name: Check Coolify webhook
         id: coolify
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         env:
           COOLIFY_WEBHOOK: ${{ secrets.COOLIFY_WEBHOOK }}
         run: |
@@ -91,7 +99,9 @@ jobs:
           fi
 
       - name: Trigger Coolify deployment
-        if: steps.coolify.outputs.enabled == 'true'
+        # Hanya branch default (master) yang men-deploy; branch lain (mis.
+        # development) cukup build image saja, trigger Coolify dilewati.
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.coolify.outputs.enabled == 'true'
         run: |
           curl -fsSL -X GET "${{ secrets.COOLIFY_WEBHOOK }}" \
             -H "Authorization: Bearer ${{ secrets.COOLIFY_API_KEY }}"
