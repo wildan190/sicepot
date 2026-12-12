@@ -1,0 +1,35 @@
+.git
+.github
+.idea
+.vscode
+.nova
+.zed
+
+node_modules
+vendor
+public/build
+public/hot
+public/storage
+
+# cache mount buildkit-cache-dance (jangan ikut ke build context / image)
+cache-mount
+scratch
+
+# jangan pernah masukkan rahasia ke image
+.env
+.env.*
+!.env.example
+
+database/database.sqlite
+
+storage/logs/*
+storage/framework/cache/*
+storage/framework/sessions/*
+storage/framework/views/*
+
+ssl
+tests
+
+*.md
+Dockerfile
+docker-compose.yml

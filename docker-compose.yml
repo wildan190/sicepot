@@ -1,123 +1,132 @@
+# =========================================================
+# Sicepot — stack deploy Coolify (app + MySQL)
+# ---------------------------------------------------------
+# - app   : image di-build di GitHub Actions lalu di-push ke GHCR.
+#           Coolify HANYA pull image ini (tidak build).
+# - mysql : MySQL 8, bisa dibuka dari TablePlus Mac via host port.
+#
+# Semua nilai ${...} bisa diisi dari Environment Variables Coolify.
+# =========================================================
+
 services:
-
   app:
-    build:
-      context: .
-      dockerfile: Dockerfile
-
-    container_name: sicepot_app
-
+    image: ghcr.io/wildan190/sicepot:${APP_IMAGE_TAG:-latest}
     restart: unless-stopped
 
-    working_dir: /var/www/html
-
-    volumes:
-      - ./:/var/www/html
-
     environment:
+      APP_NAME: "Sicepot (Sistem Cepat Post dan Tracking)"
       APP_ENV: production
       APP_DEBUG: "false"
+      APP_KEY: ${APP_KEY:-}
+      APP_URL: ${APP_URL:-http://localhost}
+      APP_TIMEZONE: ${APP_TIMEZONE:-Asia/Jakarta}
 
-      DB_CONNECTION: pgsql
-      DB_HOST: postgres
-      DB_PORT: 5432
-      DB_DATABASE: sicepot
-      DB_USERNAME: postgres
-      DB_PASSWORD: manchester
+      LOG_CHANNEL: ${LOG_CHANNEL:-stderr}
+      LOG_LEVEL: ${LOG_LEVEL:-warning}
 
-      REDIS_CLIENT: predis
-      REDIS_HOST: redis
-      REDIS_PASSWORD: null
-      REDIS_PORT: 6379
+      # ── MySQL ──────────────────────────────────────────────
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      DB_DATABASE: ${MYSQL_DATABASE:-sicepot}
+      DB_USERNAME: ${MYSQL_USER:-sicepot}
+      DB_PASSWORD: ${MYSQL_PASSWORD:-sicepot_secret}
+
+      SESSION_DRIVER: database
+      CACHE_STORE: database
+      QUEUE_CONNECTION: database
+
+      # Jalankan migrate otomatis saat container start
+      RUN_MIGRATIONS: "true"
+      # Buat role/permission + user admin awal (idempotent). Set "true" saat deploy pertama.
+      RUN_SEED: ${RUN_SEED:-true}
+      CACHE_CONFIG: "true"
+
+      # ── Integrasi pihak ketiga ─────────────────────────────
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      PIESOCKET_CLUSTER_ID: ${PIESOCKET_CLUSTER_ID:-free.blr2}
+      PIESOCKET_API_KEY: ${PIESOCKET_API_KEY:-}
+      PIESOCKET_API_SECRET: ${PIESOCKET_API_SECRET:-}
+      PIESOCKET_ROOM_ID: ${PIESOCKET_ROOM_ID:-1}
 
     depends_on:
-      postgres:
+      mysql:
         condition: service_healthy
 
-      redis:
-        condition: service_started
-
-    networks:
-      - sicepot_network
-
-
-  nginx:
-    image: nginx:1.29-alpine
-
-    container_name: sicepot_nginx
-
-    restart: unless-stopped
-
+    # Trafik publik diarahkan Coolify/Traefik ke port 80 container ini.
+    # Mapping host port di bawah opsional (untuk tes lokal); aman dihapus saat di Coolify.
     ports:
-      - "8081:80"
+      - "${APP_HOST_PORT:-8080}:80"
 
-    volumes:
-      - ./:/var/www/html:ro
-      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    # Limit: 0.5 vCPU & 800MB RAM per container.
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 800M
+        reservations:
+          cpus: "0.10"
+          memory: 128M
 
-    depends_on:
-      - app
+    # Manfaatkan swap server (8GB) agar container tidak kena OOM-kill.
+    # memswap_limit = RAM + swap = total; di sini 800M RAM + 2048M swap.
+    # (mem_swappiness/memswap_limit wajib di level service, bukan di dalam deploy)
+    memswap_limit: 2848M
+    mem_swappiness: 60
 
-    networks:
-      - sicepot_network
-
-
-  postgres:
-    image: postgres:16-alpine
-
-    container_name: sicepot_postgres
-
+  mysql:
+    image: mysql:8.0
     restart: unless-stopped
+
+    command:
+      - --default-authentication-plugin=mysql_native_password
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      # --- Buffer/tuning MySQL, disesuaikan dengan limit RAM 800MB ---
+      - --innodb-buffer-pool-size=128M
+      - --innodb-log-buffer-size=16M
+      - --key-buffer-size=8M
+      - --tmp-table-size=16M
+      - --max-heap-table-size=16M
+      - --table-open-cache=200
+      - --sort-buffer-size=1M
+      - --join-buffer-size=1M
+      - --performance-schema=OFF
+      - --max-connections=50
 
     environment:
-      POSTGRES_DB: sicepot
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: manchester
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-sicepot}
+      MYSQL_USER: ${MYSQL_USER:-sicepot}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-sicepot_secret}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-sicepot_root_secret}
+
+    # Akses TablePlus dari Mac: host = IP server, port = MYSQL_HOST_PORT (default 13306)
+    ports:
+      - "${MYSQL_HOST_PORT:-13306}:3306"
 
     volumes:
-      - sicepot_postgres_data:/var/lib/postgresql/data
+      - sicepot_mysql_data:/var/lib/mysql
 
     healthcheck:
-      test:
-        [
-          "CMD-SHELL",
-          "pg_isready -U postgres -d sicepot"
-        ]
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
       interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 10
+      start_period: 30s
 
-    networks:
-      - sicepot_network
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 800M
+        reservations:
+          cpus: "0.10"
+          memory: 256M
 
-
-  redis:
-    image: redis:7-alpine
-
-    container_name: sicepot_redis
-
-    restart: unless-stopped
-
-    command: redis-server --appendonly yes
-
-    volumes:
-      - sicepot_redis_data:/data
-
-    networks:
-      - sicepot_network
-
+    # Manfaatkan swap server (8GB) agar MySQL tidak kena OOM-kill.
+    memswap_limit: 2848M
+    mem_swappiness: 60
 
 volumes:
-
-  sicepot_postgres_data:
-    name: sicepot_postgres_data
-
-  sicepot_redis_data:
-    name: sicepot_redis_data
-
-
-networks:
-
-  sicepot_network:
-    name: sicepot_network
-    driver: bridge
+  sicepot_mysql_data:

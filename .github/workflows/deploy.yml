@@ -1,0 +1,107 @@
+name: Build & Push Image
+
+# Build image Docker di GitHub Actions (BUKAN di Coolify),
+# lalu push ke GHCR. Setelah sukses, trigger redeploy Coolify.
+on:
+  push:
+    branches:
+      - master
+      - development
+  workflow_dispatch:
+
+# Cegah build tumpang-tindih: push berikutnya membatalkan run yang masih jalan,
+# sehingga Coolify tidak pernah dipicu oleh build yang sudah kedaluwarsa.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE_NAME: ghcr.io/${{ github.repository }}
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        id: setup-buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract image metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          tags: |
+            type=ref,event=branch
+            type=sha,format=short
+            type=raw,value=latest,enable=${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+
+      # BuildKit TIDAK mem-persist isi RUN --mount=type=cache (apt, ccache,
+      # composer, npm) lewat cache-to: type=gha. Jadi isinya di-export ke
+      # GitHub Actions cache dengan buildkit-cache-dance, lalu di-inject balik.
+      - name: Restore BuildKit mount cache (apt/ccache/composer/npm)
+        uses: actions/cache@v4
+        id: mount-cache
+        with:
+          path: cache-mount
+          # run_id membuat key unik tiap run -> cache selalu diperbarui
+          # (cache GitHub bersifat immutable), restore-keys mengambil versi terbaru.
+          key: buildkit-mounts-${{ runner.os }}-${{ hashFiles('Dockerfile') }}-${{ github.run_id }}
+          restore-keys: |
+            buildkit-mounts-${{ runner.os }}-${{ hashFiles('Dockerfile') }}-
+            buildkit-mounts-${{ runner.os }}-
+
+      - name: Inject BuildKit mount cache
+        uses: reproducible-containers/buildkit-cache-dance@v3
+        with:
+          builder: ${{ steps.setup-buildx.outputs.name }}
+          cache-dir: cache-mount
+          dockerfile: Dockerfile
+          skip-extraction: ${{ steps.mount-cache.outputs.cache-hit }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Hanya deploy dari branch default (tempat tag `latest` benar-benar di-push).
+      - name: Check Coolify webhook
+        id: coolify
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          COOLIFY_WEBHOOK: ${{ secrets.COOLIFY_WEBHOOK }}
+        run: |
+          if [ -n "$COOLIFY_WEBHOOK" ] && [ -n "${{ secrets.COOLIFY_API_KEY }}" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "COOLIFY_WEBHOOK / COOLIFY_API_KEY belum diset, lewati trigger deploy."
+          fi
+
+      - name: Trigger Coolify deployment
+        # Hanya branch default (master) yang men-deploy; branch lain (mis.
+        # development) cukup build image saja, trigger Coolify dilewati.
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.coolify.outputs.enabled == 'true'
+        run: |
+          curl -fsSL -X GET "${{ secrets.COOLIFY_WEBHOOK }}" \
+            -H "Authorization: Bearer ${{ secrets.COOLIFY_API_KEY }}"
