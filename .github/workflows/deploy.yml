@@ -103,5 +103,8 @@ jobs:
         # development) cukup build image saja, trigger Coolify dilewati.
         if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.coolify.outputs.enabled == 'true'
         run: |
-          curl -fsSL -X GET "${{ secrets.COOLIFY_WEBHOOK }}" \
+          # Coolify >= 4.4.7 mengubah /api/v1/deploy dari GET menjadi POST
+          # (GET kini balas 405 "This endpoint has changed to a POST request.").
+          # Query string di URL webhook (uuid, force) tetap dipakai apa adanya.
+          curl -fsSL -X POST "${{ secrets.COOLIFY_WEBHOOK }}" \
             -H "Authorization: Bearer ${{ secrets.COOLIFY_API_KEY }}"
