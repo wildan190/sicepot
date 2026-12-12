@@ -2,6 +2,8 @@
 
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schedule;
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
@@ -103,3 +105,32 @@ Artisan::command('anc:sync-pregnancy {--force : Timpa nilai usia_kehamilan dan H
     $this->line("- Usia Kehamilan diisi: {$updatedUk}");
     $this->line("- Faktor Risiko diperbarui: {$updatedFr}");
 })->purpose('Sinkronisasi auto-hitung HPL, Usia Kehamilan, dan Faktor Risiko untuk seluruh data ibu hamil');
+
+/*
+|--------------------------------------------------------------------------
+| Garbage collection — pembersihan data kedaluwarsa
+|--------------------------------------------------------------------------
+| Dijalankan otomatis oleh `php artisan schedule:work` (lihat
+| docker/supervisord.conf). Tujuannya menjaga tabel agar tidak menumpuk data
+| sampah di server dengan resource terbatas.
+*/
+Schedule::command('queue:prune-failed --hours=48')->daily();
+Schedule::command('queue:prune-batches --hours=48')->daily();
+Schedule::command('auth:clear-resets')->daily();
+
+Schedule::call(function () {
+    // Hapus sesi kedaluwarsa (SESSION_DRIVER=database).
+    if (config('session.driver') === 'database') {
+        DB::table(config('session.table', 'sessions'))
+            ->where('last_activity', '<=', now()->subMinutes((int) config('session.lifetime', 120))->getTimestamp())
+            ->delete();
+    }
+
+    // Hapus entri cache kedaluwarsa (CACHE_STORE=database). Store database
+    // tidak otomatis menghapus baris kedaluwarsa yang tidak pernah dibaca lagi.
+    if (config('cache.default') === 'database') {
+        DB::table(config('cache.stores.database.table', 'cache'))
+            ->where('expiration', '<=', now()->getTimestamp())
+            ->delete();
+    }
+})->name('prune-expired-sessions-and-cache')->daily();

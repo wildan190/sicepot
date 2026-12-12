@@ -69,6 +69,12 @@ services:
           cpus: "0.10"
           memory: 128M
 
+    # Manfaatkan swap server (8GB) agar container tidak kena OOM-kill.
+    # memswap_limit = RAM + swap = total; di sini 800M RAM + 2048M swap.
+    # (mem_swappiness/memswap_limit wajib di level service, bukan di dalam deploy)
+    memswap_limit: 2848M
+    mem_swappiness: 60
+
   mysql:
     image: mysql:8.0
     restart: unless-stopped
@@ -77,7 +83,16 @@ services:
       - --default-authentication-plugin=mysql_native_password
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_unicode_ci
+      # --- Buffer/tuning MySQL, disesuaikan dengan limit RAM 800MB ---
       - --innodb-buffer-pool-size=128M
+      - --innodb-log-buffer-size=16M
+      - --key-buffer-size=8M
+      - --tmp-table-size=16M
+      - --max-heap-table-size=16M
+      - --table-open-cache=200
+      - --sort-buffer-size=1M
+      - --join-buffer-size=1M
+      - --performance-schema=OFF
       - --max-connections=50
 
     environment:
@@ -108,6 +123,10 @@ services:
         reservations:
           cpus: "0.10"
           memory: 256M
+
+    # Manfaatkan swap server (8GB) agar MySQL tidak kena OOM-kill.
+    memswap_limit: 2848M
+    mem_swappiness: 60
 
 volumes:
   sicepot_mysql_data:

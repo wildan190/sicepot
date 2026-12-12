@@ -11,6 +11,10 @@ public/build
 public/hot
 public/storage
 
+# cache mount buildkit-cache-dance (jangan ikut ke build context / image)
+cache-mount
+scratch
+
 # jangan pernah masukkan rahasia ke image
 .env
 .env.*

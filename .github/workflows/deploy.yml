@@ -24,6 +24,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Docker Buildx
+        id: setup-buildx
         uses: docker/setup-buildx-action@v3
 
       - name: Log in to GHCR
@@ -42,6 +43,29 @@ jobs:
             type=ref,event=branch
             type=sha,format=short
             type=raw,value=latest,enable=${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+
+      # BuildKit TIDAK mem-persist isi RUN --mount=type=cache (apt, ccache,
+      # composer, npm) lewat cache-to: type=gha. Jadi isinya di-export ke
+      # GitHub Actions cache dengan buildkit-cache-dance, lalu di-inject balik.
+      - name: Restore BuildKit mount cache (apt/ccache/composer/npm)
+        uses: actions/cache@v4
+        id: mount-cache
+        with:
+          path: cache-mount
+          # run_id membuat key unik tiap run -> cache selalu diperbarui
+          # (cache GitHub bersifat immutable), restore-keys mengambil versi terbaru.
+          key: buildkit-mounts-${{ runner.os }}-${{ hashFiles('Dockerfile') }}-${{ github.run_id }}
+          restore-keys: |
+            buildkit-mounts-${{ runner.os }}-${{ hashFiles('Dockerfile') }}-
+            buildkit-mounts-${{ runner.os }}-
+
+      - name: Inject BuildKit mount cache
+        uses: reproducible-containers/buildkit-cache-dance@v3
+        with:
+          builder: ${{ steps.setup-buildx.outputs.name }}
+          cache-dir: cache-mount
+          dockerfile: Dockerfile
+          skip-extraction: ${{ steps.mount-cache.outputs.cache-hit }}
 
       - name: Build and push
         uses: docker/build-push-action@v6

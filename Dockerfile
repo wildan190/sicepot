@@ -8,7 +8,9 @@ FROM node:22-alpine AS assets
 WORKDIR /build
 
 COPY package.json package-lock.json .npmrc ./
-RUN npm ci --no-audit --no-fund
+# Cache mount npm: paket yang sudah diunduh dipakai ulang antar build.
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --no-audit --no-fund
 
 COPY resources ./resources
 COPY vite.config.js tailwind.config.js postcss.config.js ./
@@ -23,14 +25,28 @@ FROM php:8.5-fpm-bookworm
 
 ENV DEBIAN_FRONTEND=noninteractive
 
+# ccache: hasil kompilasi ekstensi PHP di-cache agar build ulang jauh lebih cepat.
+# Folder /usr/lib/ccache berisi symlink compiler; ditaruh paling depan di PATH
+# membuat gcc/g++ otomatis lewat ccache.
+ENV CCACHE_DIR=/root/.ccache \
+    PATH="/usr/lib/ccache:${PATH}"
+
 # ---------- System dependencies ----------
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# Cache mount apt: daftar paket & file .deb tidak diunduh ulang tiap build.
+# Symlink ccache di /usr/local/bin jadi jaring pengaman agar gcc/g++/cc
+# benar-benar lewat ccache walau paket tidak membuat symlink-nya.
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    rm -f /etc/apt/apt.conf.d/docker-clean \
+    && echo 'Binary::apt::APT::Keep-Downloaded-Packages "true";' > /etc/apt/apt.conf.d/keep-cache \
+    && apt-get update && apt-get install -y --no-install-recommends \
         nginx \
         supervisor \
         git \
         curl \
         unzip \
         zip \
+        ccache \
         pkg-config \
         libzip-dev \
         libicu-dev \
@@ -39,11 +55,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libjpeg62-turbo-dev \
         libpng-dev \
         libwebp-dev \
-    && rm -rf /var/lib/apt/lists/* \
-    && rm -f /etc/nginx/sites-enabled/default
+    && rm -f /etc/nginx/sites-enabled/default \
+    && ln -sf /usr/bin/ccache /usr/local/bin/cc \
+    && ln -sf /usr/bin/ccache /usr/local/bin/gcc \
+    && ln -sf /usr/bin/ccache /usr/local/bin/g++ \
+    && ln -sf /usr/bin/ccache /usr/local/bin/c++
 
 # ---------- PHP extensions (driver MySQL) ----------
-RUN docker-php-ext-install -j"$(nproc)" \
+# Catatan: opcache TIDAK di-install di sini karena sejak PHP 8.5 OPcache
+# sudah dibangun built-in (non-optional) di dalam binary PHP. Menjalankan
+# `docker-php-ext-install opcache` di PHP 8.5 justru gagal (exit code 2).
+# Cache mount ccache agar kompilasi ekstensi tidak diulang dari nol.
+RUN --mount=type=cache,target=/root/.ccache,sharing=locked \
+    docker-php-ext-install -j"$(nproc)" \
         pdo_mysql \
         mbstring \
         bcmath \
@@ -51,7 +75,6 @@ RUN docker-php-ext-install -j"$(nproc)" \
         pcntl \
         intl \
         zip \
-        opcache \
     && docker-php-ext-configure gd --with-freetype --with-jpeg --with-webp \
     && docker-php-ext-install -j"$(nproc)" gd
 
@@ -66,7 +89,9 @@ WORKDIR /var/www/html
 
 COPY composer.json composer.lock ./
 
-RUN composer install \
+# Cache mount composer: paket Composer tidak diunduh berulang antar build.
+RUN --mount=type=cache,target=/tmp/composer-cache,sharing=locked \
+    COMPOSER_CACHE_DIR=/tmp/composer-cache composer install \
         --no-dev \
         --no-interaction \
         --prefer-dist \
@@ -105,12 +130,17 @@ RUN { \
         echo "max_input_time=120"; \
         echo "expose_php=Off"; \
         echo "variables_order=EGPCS"; \
+        echo "output_buffering=4096"; \
+        echo "realpath_cache_size=4096k"; \
+        echo "realpath_cache_ttl=600"; \
+        echo "zlib.output_compression=Off"; \
         echo "opcache.enable=1"; \
         echo "opcache.enable_cli=1"; \
         echo "opcache.memory_consumption=128"; \
         echo "opcache.interned_strings_buffer=16"; \
         echo "opcache.max_accelerated_files=10000"; \
         echo "opcache.validate_timestamps=0"; \
+        echo "opcache.jit_buffer_size=0"; \
     } > /usr/local/etc/php/conf.d/zz-production.ini
 
 
