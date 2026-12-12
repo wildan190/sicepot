@@ -1,139 +1,132 @@
+# syntax=docker/dockerfile:1
+
+# =========================================================
+# Stage 1 — Frontend assets (Vite + Tailwind)
+# =========================================================
+FROM node:22-alpine AS assets
+
+WORKDIR /build
+
+COPY package.json package-lock.json .npmrc ./
+RUN npm ci --no-audit --no-fund
+
+COPY resources ./resources
+COPY vite.config.js tailwind.config.js postcss.config.js ./
+
+RUN npm run build
+
+
+# =========================================================
+# Stage 2 — Runtime: nginx + php-fpm dalam satu container
+# =========================================================
 FROM php:8.5-fpm-bookworm
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-# =========================================================
-# System Dependencies
-# =========================================================
-RUN apt-get update && apt-get install -y \
-    git \
-    curl \
-    unzip \
-    zip \
-    pkg-config \
-    libpq-dev \
-    libzip-dev \
-    libicu-dev \
-    libonig-dev \
-    libfreetype6-dev \
-    libjpeg62-turbo-dev \
-    libpng-dev \
-    libwebp-dev \
-    && rm -rf /var/lib/apt/lists/*
+# ---------- System dependencies ----------
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        nginx \
+        supervisor \
+        git \
+        curl \
+        unzip \
+        zip \
+        pkg-config \
+        libzip-dev \
+        libicu-dev \
+        libonig-dev \
+        libfreetype6-dev \
+        libjpeg62-turbo-dev \
+        libpng-dev \
+        libwebp-dev \
+    && rm -rf /var/lib/apt/lists/* \
+    && rm -f /etc/nginx/sites-enabled/default
 
+# ---------- PHP extensions (driver MySQL) ----------
+RUN docker-php-ext-install -j"$(nproc)" \
+        pdo_mysql \
+        mbstring \
+        bcmath \
+        exif \
+        pcntl \
+        intl \
+        zip \
+        opcache \
+    && docker-php-ext-configure gd --with-freetype --with-jpeg --with-webp \
+    && docker-php-ext-install -j"$(nproc)" gd
 
-# =========================================================
-# PHP Extensions
-# =========================================================
-
-# PostgreSQL
-RUN docker-php-ext-install pdo_pgsql
-
-# Multibyte String
-RUN docker-php-ext-install mbstring
-
-# BCMath
-RUN docker-php-ext-install bcmath
-
-# EXIF
-RUN docker-php-ext-install exif
-
-# Process Control
-RUN docker-php-ext-install pcntl
-
-# Internationalization
-RUN docker-php-ext-install intl
-
-# ZIP
-RUN docker-php-ext-install zip
-
-# GD - required by PhpSpreadsheet
-RUN docker-php-ext-configure gd \
-    --with-freetype \
-    --with-jpeg \
-    --with-webp
-
-RUN docker-php-ext-install gd
-
-
-# =========================================================
-# Composer
-# =========================================================
+# ---------- Composer ----------
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 
 
 # =========================================================
-# Laravel Application
+# Laravel application
 # =========================================================
 WORKDIR /var/www/html
 
 COPY composer.json composer.lock ./
 
-
-# =========================================================
-# Composer Dependencies
-# =========================================================
 RUN composer install \
-    --no-dev \
-    --no-interaction \
-    --prefer-dist \
-    --optimize-autoloader \
-    --no-scripts
+        --no-dev \
+        --no-interaction \
+        --prefer-dist \
+        --no-progress \
+        --optimize-autoloader \
+        --no-scripts
 
-
-# =========================================================
-# Copy Laravel Source
-# =========================================================
 COPY . .
+COPY --from=assets /build/public/build ./public/build
+
+RUN composer dump-autoload --optimize --no-dev --classmap-authoritative
 
 
 # =========================================================
-# Laravel Autoloader
-# =========================================================
-RUN composer dump-autoload \
-    --optimize \
-    --no-dev \
-    --classmap-authoritative
-
-
-# =========================================================
-# Laravel Directories
+# Laravel directories & permissions
 # =========================================================
 RUN mkdir -p \
-    storage/framework/cache \
-    storage/framework/sessions \
-    storage/framework/views \
-    storage/logs \
-    bootstrap/cache
+        storage/app/public \
+        storage/framework/cache/data \
+        storage/framework/sessions \
+        storage/framework/views \
+        storage/logs \
+        bootstrap/cache \
+    && chown -R www-data:www-data storage bootstrap/cache \
+    && chmod -R 775 storage bootstrap/cache
 
 
 # =========================================================
-# Laravel Permissions
-# =========================================================
-RUN chown -R www-data:www-data \
-    storage \
-    bootstrap/cache
-
-RUN chmod -R 775 \
-    storage \
-    bootstrap/cache
-
-
-# =========================================================
-# PHP Production Configuration
+# PHP / OPcache — dioptimalkan untuk limit 0.5 vCPU & 800MB
 # =========================================================
 RUN { \
-    echo "memory_limit=512M"; \
-    echo "upload_max_filesize=50M"; \
-    echo "post_max_size=50M"; \
-    echo "max_execution_time=120"; \
-    echo "max_input_time=120"; \
-} > /usr/local/etc/php/conf.d/production.ini
+        echo "memory_limit=256M"; \
+        echo "upload_max_filesize=50M"; \
+        echo "post_max_size=50M"; \
+        echo "max_execution_time=120"; \
+        echo "max_input_time=120"; \
+        echo "expose_php=Off"; \
+        echo "variables_order=EGPCS"; \
+        echo "opcache.enable=1"; \
+        echo "opcache.enable_cli=1"; \
+        echo "opcache.memory_consumption=128"; \
+        echo "opcache.interned_strings_buffer=16"; \
+        echo "opcache.max_accelerated_files=10000"; \
+        echo "opcache.validate_timestamps=0"; \
+    } > /usr/local/etc/php/conf.d/zz-production.ini
 
 
 # =========================================================
-# PHP-FPM
+# nginx + php-fpm + supervisor
 # =========================================================
-EXPOSE 9000
+COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY docker/php-fpm.conf /usr/local/etc/php-fpm.d/zzz-app.conf
+COPY docker/supervisord.conf /etc/supervisor/supervisord.conf
+COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh
 
-CMD ["php-fpm", "-F"]
+EXPOSE 80
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
+    CMD curl -fsS http://127.0.0.1/up || exit 1
+
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+CMD ["supervisord", "-c", "/etc/supervisor/supervisord.conf"]
