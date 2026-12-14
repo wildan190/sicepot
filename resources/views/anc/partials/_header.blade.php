@@ -1,6 +1,6 @@
         <!-- PAGE HEADER -->
         <div class="bg-white border-b border-ant-split">
-            <div class="max-w-7xl mx-auto py-5 px-4 sm:px-6 lg:px-8">
+            <div class="w-full py-5 px-4 sm:px-6 lg:px-8">
                 <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                     <div>
                         <h2 class="ant-page-title flex items-center gap-2.5">
@@ -145,4 +145,4 @@
 
         <!-- MAIN DASHBOARD CONTENT -->
         <div class="py-6 bg-ant-layout min-h-screen">
-            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-4">
+            <div class="w-full px-4 sm:px-6 lg:px-8 space-y-4">
