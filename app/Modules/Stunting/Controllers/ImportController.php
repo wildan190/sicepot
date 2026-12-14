@@ -29,7 +29,7 @@ class ImportController extends Controller
     public function preview(Request $request)
     {
         $request->validate([
-            'file' => 'required|file|extensions:xlsx,xls|max:51200',
+            'file' => 'required|file|extensions:xlsx,xls,sql|max:51200',
         ]);
 
         $file     = $request->file('file');
@@ -95,7 +95,7 @@ class ImportController extends Controller
     {
         $request->validate([
             'files'   => 'required|array|min:1|max:20',
-            'files.*' => 'required|file|extensions:xlsx,xls|max:51200',
+            'files.*' => 'required|file|extensions:xlsx,xls,sql|max:51200',
         ]);
 
         $results = [];

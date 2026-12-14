@@ -16,6 +16,26 @@ use PhpOffice\PhpSpreadsheet\Style\Alignment;
 class ImportService
 {
     /**
+     * Field tanggal yang dikonversi ke format Y-m-d saat mem-parsing file .sql.
+     */
+    private const SQL_DATE_FIELDS = ['tanggal_lahir', 'tanggal_pengukuran'];
+
+    /**
+     * Field numerik desimal saat mem-parsing file .sql.
+     */
+    private const SQL_FLOAT_FIELDS = ['bb_lahir', 'tb_lahir', 'berat', 'tinggi', 'lila', 'bbu_zscore', 'tbu_zscore', 'bbtb_zscore'];
+
+    /**
+     * Format sheet Excel yang didukung:
+     * - SIGIXI : 42 kolom (A–AP) — menyisipkan NIK Orang Tua/No KK/No HP Orang Tua setelah Nama Ortu.
+     * - NEW    : 39 kolom (A–AM) — e-PPGBM format baru.
+     * - LEGACY : 27 kolom — format lama.
+     */
+    private const FORMAT_SIGIXI = 'sigixi';
+    private const FORMAT_NEW    = 'new';
+    private const FORMAT_LEGACY = 'legacy';
+
+    /**
      * Daftar lengkap kolom template Stunting (39 kolom, format baru A–AM).
      * Posisi kolom dikunci sesuai parser fixed-position pada parseRow() (format 39 kolom),
      * sehingga berkas template dapat diunggah kembali tanpa kehilangan data (round-trip).
@@ -179,9 +199,40 @@ class ImportService
     }
 
     /**
-     * Parse a single row from either 39-column (new) or 27-column (legacy) format.
+     * Deteksi format sheet (SIGIXI 42 kolom / NEW 39 kolom / LEGACY 27 kolom) beserta baris awal data.
+     *
+     * @return array{0: string, 1: int}
      */
-    private function parseRow(\PhpOffice\PhpSpreadsheet\Worksheet\Worksheet $sheet, int $rowNum, bool $isNewFormat): ?array
+    private function detectSheetFormat(\PhpOffice\PhpSpreadsheet\Worksheet\Worksheet $sheet): array
+    {
+        $lastColIdx = Coordinate::columnIndexFromString($sheet->getHighestColumn());
+        $row2 = [];
+        for ($c = 1; $c <= $lastColIdx; $c++) {
+            $row2[] = strtolower(trim((string) $sheet->getCell(Coordinate::stringFromColumnIndex($c) . '2')->getValue()));
+        }
+
+        // SIGIXI 42 kolom: menyisipkan kolom identitas orang tua setelah Nama Ortu.
+        if (in_array('nik orang tua', $row2, true) || in_array('no kk', $row2, true) || in_array('no hp orang tua', $row2, true)) {
+            return [self::FORMAT_SIGIXI, 3];
+        }
+
+        // NEW 39 kolom: header "Desa" / "Desa/Kel" pada baris 2.
+        if (in_array('desa', $row2, true) || in_array('desa/kel', $row2, true)) {
+            return [self::FORMAT_NEW, 3];
+        }
+
+        // LEGACY 27 kolom: header memuat "desa" pada baris 5.
+        if (str_contains(strtolower((string) $sheet->getCell('J5')->getValue()), 'desa')) {
+            return [self::FORMAT_LEGACY, 6];
+        }
+
+        return [self::FORMAT_NEW, 3];
+    }
+
+    /**
+     * Parse satu baris sesuai format sheet (SIGIXI 42 kolom / NEW 39 kolom / LEGACY 27 kolom).
+     */
+    private function parseRow(\PhpOffice\PhpSpreadsheet\Worksheet\Worksheet $sheet, int $rowNum, string $format): ?array
     {
         $cell = fn(string $col) => $sheet->getCell($col . $rowNum)->getValue();
 
@@ -190,7 +241,67 @@ class ImportService
             return null;
         }
 
-        if ($isNewFormat) {
+        if ($format === self::FORMAT_SIGIXI) {
+            // SIGIXI 42 kolom (A–AP) — 3 kolom identitas orang tua disisipkan setelah Nama Ortu,
+            // sehingga Provinsi bergeser dari I ke L dan seterusnya (+3).
+            // I=9: NIK Orang Tua, J=10: No KK, K=11: No HP Orang Tua
+            // L=12: Prov, M=13: Kab/Kota, N=14: Kec, O=15: Puskesmas, P=16: Desa/Kel, Q=17: Posyandu
+            // R=18: RT, S=19: RW, T=20: Alamat, U=21: Usia, V=22: Tgl Ukur, W=23: Berat, X=24: Tinggi, Y=25: Cara Ukur
+            // Z=26: LiLA, AA=27: BB/U, AB=28: ZS BB/U, AC=29: TB/U, AD=30: ZS TB/U, AE=31: BB/TB, AF=32: ZS BB/TB
+            // AG=33: Naik BB, AH=34: Vit A, AI=35: KPSP, AJ=36: KIA, AK=37: Kelas Ibu, AL=38: MBG, AM=39: Detail
+            // AN=40: Test Mantoux, AO=41: Test Hemoglobin, AP=42: Konsul Spesialis Anak
+            $bbLahir = $this->parseNumCell($cell('F'));
+            $tbLahir = $this->parseNumCell($cell('G'));
+            $berat   = $this->parseNumCell($cell('W'));
+            $tinggi  = $this->parseNumCell($cell('X'));
+            $lila    = $this->parseNumCell($cell('Z'));
+
+            $vitA = $cell('AH');
+            $vitA = is_numeric($vitA) ? (int) $vitA : null;
+
+            return [
+                'nik'                => trim((string) ($cell('B') ?? '')),
+                'nama'               => $nama,
+                'jenis_kelamin'      => trim((string) ($cell('D') ?? '')),
+                'tanggal_lahir'      => $this->parseDate($cell('E')),
+                'bb_lahir'           => $bbLahir,
+                'tb_lahir'           => $tbLahir,
+                'nama_ortu'          => trim((string) ($cell('H') ?? '')),
+                'no_telepon'         => trim((string) ($cell('K') ?? '')),
+                'prov'               => trim((string) ($cell('L') ?? '')),
+                'kab_kota'           => trim((string) ($cell('M') ?? '')),
+                'kec'                => trim((string) ($cell('N') ?? '')),
+                'puskesmas'          => trim((string) ($cell('O') ?? '')),
+                'desa'               => trim((string) ($cell('P') ?? '')),
+                'posyandu'           => trim((string) ($cell('Q') ?? '')),
+                'rt'                 => trim((string) ($cell('R') ?? '')),
+                'rw'                 => trim((string) ($cell('S') ?? '')),
+                'alamat'             => trim((string) ($cell('T') ?? '')),
+                'usia_saat_ukur'     => trim((string) ($cell('U') ?? '')),
+                'tanggal_pengukuran' => $this->parseDate($cell('V')),
+                'berat'              => $berat,
+                'tinggi'             => $tinggi,
+                'cara_ukur'          => trim((string) ($cell('Y') ?? '')),
+                'lila'               => $lila,
+                'bbu_kategori'       => trim((string) ($cell('AA') ?? '')),
+                'bbu_zscore'         => $this->parseNumCell($cell('AB')),
+                'tbu_kategori'       => trim((string) ($cell('AC') ?? '')),
+                'tbu_zscore'         => $this->parseNumCell($cell('AD')),
+                'bbtb_kategori'      => trim((string) ($cell('AE') ?? '')),
+                'bbtb_zscore'        => $this->parseNumCell($cell('AF')),
+                'naik_berat_badan'   => trim((string) ($cell('AG') ?? '')),
+                'jml_vit_a'          => $vitA,
+                'kpsp'               => trim((string) ($cell('AI') ?? '')),
+                'kia'                => trim((string) ($cell('AJ') ?? '')),
+                'kelas_ibu'          => trim((string) ($cell('AK') ?? '')),
+                'mbg'                => trim((string) ($cell('AL') ?? '')),
+                'test_mantoux'       => trim((string) ($cell('AN') ?? 'Ya')),
+                'test_hemoglobin'    => trim((string) ($cell('AO') ?? 'Ya')),
+                'konsul_spa'         => trim((string) ($cell('AP') ?? 'Ya')),
+            ];
+        }
+
+        if ($format === self::FORMAT_NEW) {
             // New format (e.g. Jumlah Kasus Stunting Perbulan 2026 / Total Balita)
             // A=1: No, B=2: NIK, C=3: Nama, D=4: JK, E=5: Tgl Lahir, F=6: BB Lahir, G=7: TB Lahir, H=8: Nama Ortu
             // I=9: Prov, J=10: Kab/Kota, K=11: Kec, L=12: Puskesmas, M=13: Desa, N=14: Posyandu
@@ -289,10 +400,499 @@ class ImportService
     }
 
     /**
+     * Deteksi apakah berkas berupa dump SQL (pg_dump / mysqldump) alih-alih Excel.
+     */
+    private function isSqlFile(string $filePath): bool
+    {
+        if (strtolower(pathinfo($filePath, PATHINFO_EXTENSION)) === 'sql') {
+            return true;
+        }
+
+        $head = @file_get_contents($filePath, false, null, 0, 4096);
+        if ($head === false) {
+            return false;
+        }
+
+        return (bool) preg_match(
+            '/(PostgreSQL database dump|MySQL dump|CREATE TABLE\s|COPY\s+\S*stunting_patients\s*\(|INSERT INTO\s+[`"]?stunting_patients)/i',
+            $head
+        );
+    }
+
+    /**
+     * Ambil seluruh baris data dari berkas .sql (mendukung PostgreSQL COPY & MySQL INSERT).
+     * Mengembalikan array baris dengan nama field mengikuti atribut model StuntingPatient.
+     */
+    private function parseSqlRows(string $filePath): array
+    {
+        $sql = @file_get_contents($filePath);
+        if ($sql === false || $sql === '') {
+            return [];
+        }
+
+        $rawRows = array_merge(
+            $this->parsePostgresCopyBlocks($sql),
+            $this->parseMysqlInsertStatements($sql)
+        );
+
+        $rows = [];
+        foreach ($rawRows as $assoc) {
+            $mapped = $this->mapSqlRow($assoc);
+            if ($mapped !== null) {
+                $rows[] = $mapped;
+            }
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Parse blok `COPY ... FROM stdin; ... \.` (format pg_dump).
+     * Nilai kolom dipisah TAB, `\N` berarti NULL.
+     */
+    private function parsePostgresCopyBlocks(string $sql): array
+    {
+        $rows  = [];
+        $lines = preg_split('/\r\n|\r|\n/', $sql);
+        $total = count($lines);
+
+        for ($i = 0; $i < $total; $i++) {
+            if (!preg_match('/^COPY\s+\S*stunting_patients\S*\s*\(\s*(.*?)\s*\)\s+FROM\s+stdin;/i', $lines[$i], $m)) {
+                continue;
+            }
+
+            $cols = array_map(fn($c) => strtolower(trim(trim($c), '"`')), explode(',', $m[1]));
+
+            for ($i++; $i < $total; $i++) {
+                $line = rtrim($lines[$i], "\r");
+                if ($line === '\\\.') {
+                    break;
+                }
+                if ($line === '') {
+                    continue;
+                }
+
+                $vals  = explode("\t", $line);
+                $assoc = [];
+                foreach ($cols as $idx => $col) {
+                    $raw = $vals[$idx] ?? null;
+                    $assoc[$col] = ($raw === null || $raw === '\\N') ? null : $this->decodePostgresCopyValue($raw);
+                }
+                $rows[] = $assoc;
+            }
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Decode escape sequence nilai pada format COPY PostgreSQL.
+     */
+    private function decodePostgresCopyValue(string $value): string
+    {
+        return preg_replace_callback('/\\\\(x[0-9A-Fa-f]{2}|[0-7]{1,3}|.)/s', function ($m) {
+            $esc = $m[1];
+            return match ($esc[0]) {
+                'x' => chr(hexdec(substr($esc, 1))),
+                '0', '1', '2', '3', '4', '5', '6', '7' => chr(octdec($esc)),
+                'b' => "\x08",
+                'f' => "\x0C",
+                'n' => "\n",
+                'r' => "\r",
+                't' => "\t",
+                'v' => "\x0B",
+                '\\' => '\\',
+                default => $esc,
+            };
+        }, $value) ?? $value;
+    }
+
+    /**
+     * Parse statement `INSERT INTO stunting_patients (...) VALUES (...), (...);`
+     * (format mysqldump / SQL standar). Mengembalikan array baris asosiatif.
+     */
+    private function parseMysqlInsertStatements(string $sql): array
+    {
+        $rows = [];
+        $len  = strlen($sql);
+        $pos  = 0;
+
+        while (($pos = stripos($sql, 'INSERT INTO', $pos)) !== false) {
+            $p = $pos + 11;
+
+            [$table, $p] = $this->readSqlIdentifier($sql, $p, $len);
+            if (stripos($table, 'stunting_patients') === false) {
+                $pos = $p;
+                continue;
+            }
+
+            $p = $this->skipSqlWhitespace($sql, $p, $len);
+            if (($sql[$p] ?? '') !== '(') {
+                $pos = $p;
+                continue;
+            }
+
+            [$colStr, $p] = $this->readSqlParenthesis($sql, $p, $len);
+            $cols = array_map(
+                fn($c) => strtolower(trim(trim(trim($c), '`'), '"')),
+                explode(',', $colStr)
+            );
+
+            $p = $this->skipSqlWhitespace($sql, $p, $len);
+            if (stripos(substr($sql, $p, 6), 'VALUES') !== 0) {
+                $pos = $p;
+                continue;
+            }
+            $p += 6;
+
+            $p   = $this->collectSqlValueTuples($sql, $p, $len, $cols, $rows);
+            $pos = $p;
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Baca identifier (backtick/quote/plain) pada posisi $p.
+     *
+     * @return array{0: string, 1: int}
+     */
+    private function readSqlIdentifier(string $sql, int $p, int $len): array
+    {
+        $p = $this->skipSqlWhitespace($sql, $p, $len);
+        $ch = $sql[$p] ?? '';
+
+        if ($ch === '`' || $ch === '"') {
+            $name = '';
+            for ($p++; $p < $len; $p++) {
+                if ($sql[$p] === $ch) {
+                    if (($sql[$p + 1] ?? '') === $ch) {
+                        $name .= $ch;
+                        $p++;
+                        continue;
+                    }
+                    $p++;
+                    break;
+                }
+                $name .= $sql[$p];
+            }
+            return [$name, $p];
+        }
+
+        $name = '';
+        while ($p < $len && preg_match('/[A-Za-z0-9_.]/', $sql[$p])) {
+            $name .= $sql[$p];
+            $p++;
+        }
+
+        return [$name, $p];
+    }
+
+    private function skipSqlWhitespace(string $sql, int $p, int $len): int
+    {
+        while ($p < $len && ctype_space($sql[$p])) {
+            $p++;
+        }
+        return $p;
+    }
+
+    /**
+     * Baca isi pasangan tanda kurung seimbang (menghormati string literal).
+     *
+     * @return array{0: string, 1: int}
+     */
+    private function readSqlParenthesis(string $sql, int $p, int $len): array
+    {
+        $depth = 0;
+        $inner = '';
+        $inStr = false;
+        $quote = '';
+
+        for (; $p < $len; $p++) {
+            $ch = $sql[$p];
+
+            if ($inStr) {
+                if ($ch === '\\' && $p + 1 < $len) {
+                    $inner .= $ch . $sql[$p + 1];
+                    $p++;
+                    continue;
+                }
+                if ($ch === $quote) {
+                    if (($sql[$p + 1] ?? '') === $quote) {
+                        $inner .= $quote . $quote;
+                        $p++;
+                        continue;
+                    }
+                    $inStr = false;
+                }
+                $inner .= $ch;
+                continue;
+            }
+
+            if ($ch === "'" || $ch === '"') {
+                $inStr = true;
+                $quote = $ch;
+                $inner .= $ch;
+                continue;
+            }
+            if ($ch === '(') {
+                $depth++;
+                if ($depth === 1) {
+                    continue;
+                }
+            }
+            if ($ch === ')') {
+                $depth--;
+                if ($depth === 0) {
+                    return [$inner, $p + 1];
+                }
+            }
+            $inner .= $ch;
+        }
+
+        return [$inner, $p];
+    }
+
+    /**
+     * Kumpulkan tuple nilai SETELAH klausa VALUES hingga tanda `;`.
+     *
+     * @param  array<int, string>  $cols
+     * @param  array<int, array>   $rows  (referensi, hasil ditambahkan)
+     */
+    private function collectSqlValueTuples(string $sql, int $p, int $len, array $cols, array &$rows): int
+    {
+        while ($p < $len) {
+            $p  = $this->skipSqlWhitespace($sql, $p, $len);
+            $ch = $sql[$p] ?? '';
+
+            if ($ch === ';') {
+                return $p + 1;
+            }
+            if ($ch === ',') {
+                $p++;
+                continue;
+            }
+            if ($ch === '(') {
+                [$values, $p] = $this->readSqlParenthesis($sql, $p, $len);
+                $assoc = [];
+                foreach ($this->splitSqlTupleValues($values) as $idx => $raw) {
+                    if (!isset($cols[$idx])) {
+                        continue;
+                    }
+                    $assoc[$cols[$idx]] = $this->decodeMysqlValue($raw);
+                }
+                $rows[] = $assoc;
+                continue;
+            }
+
+            return $p;
+        }
+
+        return $p;
+    }
+
+    /**
+     * Pisahkan isi tuple menjadi nilai individual dengan menghormati string literal.
+     *
+     * @return array<int, string>
+     */
+    private function splitSqlTupleValues(string $inner): array
+    {
+        $values = [];
+        $cur    = '';
+        $inStr  = false;
+        $quote  = '';
+        $len    = strlen($inner);
+
+        for ($i = 0; $i < $len; $i++) {
+            $ch = $inner[$i];
+
+            if ($inStr) {
+                if ($ch === '\\' && $i + 1 < $len) {
+                    $cur .= $ch . $inner[$i + 1];
+                    $i++;
+                    continue;
+                }
+                if ($ch === $quote) {
+                    if (($inner[$i + 1] ?? '') === $quote) {
+                        $cur .= $quote . $quote;
+                        $i++;
+                        continue;
+                    }
+                    $inStr = false;
+                }
+                $cur .= $ch;
+                continue;
+            }
+
+            if ($ch === "'" || $ch === '"') {
+                $inStr = true;
+                $quote = $ch;
+                $cur .= $ch;
+                continue;
+            }
+            if ($ch === ',') {
+                $values[] = $cur;
+                $cur = '';
+                continue;
+            }
+            $cur .= $ch;
+        }
+
+        $values[] = $cur;
+
+        return $values;
+    }
+
+    /**
+     * Decode satu nilai SQL (string literal, NULL, atau angka).
+     */
+    private function decodeMysqlValue(string $raw): ?string
+    {
+        $raw = trim($raw);
+        if ($raw === '') {
+            return null;
+        }
+        if (strcasecmp($raw, 'NULL') === 0) {
+            return null;
+        }
+
+        $first = $raw[0];
+        if ($first === "'" || $first === '"') {
+            $inner = substr($raw, 1);
+            if (substr($inner, -1) === $first) {
+                $inner = substr($inner, 0, -1);
+            }
+            $inner = str_replace($first . $first, $first, $inner);
+
+            return preg_replace_callback('/\\\\(.)/s', function ($m) {
+                return match ($m[1]) {
+                    'n' => "\n",
+                    'r' => "\r",
+                    't' => "\t",
+                    '0' => "\0",
+                    'b' => "\x08",
+                    'Z' => "\x1a",
+                    default => $m[1],
+                };
+            }, $inner) ?? $inner;
+        }
+
+        return $raw;
+    }
+
+    /**
+     * Petakan baris SQL (kolom => nilai mentah) ke atribut model StuntingPatient.
+     */
+    private function mapSqlRow(array $assoc): ?array
+    {
+        $fillable = (new StuntingPatient())->getFillable();
+
+        $parsed = [];
+        foreach ($fillable as $field) {
+            if (!array_key_exists($field, $assoc)) {
+                continue;
+            }
+            $parsed[$field] = $this->castSqlValue($field, $assoc[$field]);
+        }
+
+        $nama = trim((string) ($parsed['nama'] ?? ''));
+        if ($nama === '' || strtolower($nama) === 'nama') {
+            return null;
+        }
+        $parsed['nama'] = $nama;
+
+        return $parsed;
+    }
+
+    /**
+     * Konversi tipe nilai SQL sesuai field target.
+     */
+    private function castSqlValue(string $field, ?string $value): mixed
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        $value = trim($value);
+        if ($value === '') {
+            return null;
+        }
+
+        if (in_array($field, self::SQL_DATE_FIELDS, true)) {
+            return $this->parseDate($value);
+        }
+        if (in_array($field, self::SQL_FLOAT_FIELDS, true)) {
+            return $this->parseNumCell($value);
+        }
+        if ($field === 'jml_vit_a') {
+            return is_numeric($value) ? (int) $value : null;
+        }
+
+        return $value;
+    }
+
+    /**
+     * Bersihkan nilai teks dari whitespace tak terlihat (NBSP, mojibake Â+NBSP, zero-width, BOM).
+     */
+    private function cleanText(string $value): string
+    {
+        $value = str_replace(
+            ["\xC3\x82\xC2\xA0", "\xC2\xA0", "\xE2\x80\x8B", "\xE2\x80\x8C", "\xEF\xBB\xBF"],
+            ' ',
+            $value
+        );
+
+        return trim($value);
+    }
+
+    /**
+     * Upsert satu baris hasil parsing: update bila sudah ada, insert bila belum.
+     * Mengembalikan 'updated' atau 'inserted'.
+     */
+    private function upsertParsedRow(array $parsed): string
+    {
+        $parsed = array_map(
+            fn($value) => is_string($value) ? $this->cleanText($value) : $value,
+            $parsed
+        );
+
+        $query = StuntingPatient::query();
+        if (!empty($parsed['nik'])) {
+            $query->where('nik', $parsed['nik']);
+        } else {
+            $query->where('nama', $parsed['nama'])->where('desa', $parsed['desa'] ?? '');
+        }
+
+        if (!empty($parsed['tanggal_pengukuran'])) {
+            $query->where('tanggal_pengukuran', $parsed['tanggal_pengukuran']);
+        }
+
+        $existing = $query->first();
+
+        if ($existing) {
+            $existing->fill($parsed)->save();
+            return 'updated';
+        }
+
+        StuntingPatient::create($parsed);
+        return 'inserted';
+    }
+
+    /**
      * Preview up to 10 rows from the Excel file across sheets.
      */
     public function previewFile(string $filePath): array
     {
+        if ($this->isSqlFile($filePath)) {
+            $rows = $this->parseSqlRows($filePath);
+
+            return [
+                'total_rows'      => count($rows),
+                'preview_samples' => array_slice($rows, 0, 10),
+            ];
+        }
+
         $reader = IOFactory::createReaderForFile($filePath);
         $reader->setReadDataOnly(true);
         $spreadsheet = $reader->load($filePath);
@@ -302,26 +902,11 @@ class ImportService
 
         foreach ($spreadsheet->getSheetNames() as $sheetName) {
             $sheet = $spreadsheet->getSheetByName($sheetName);
-            $startRow = 3;
-            $isNewFormat = true;
-
-            // Detect format: check if row 2 has "Desa/Kel" in col M (col 13)
-            $colM = (string) $sheet->getCell('M2')->getValue();
-            if (str_contains(strtolower($colM), 'desa')) {
-                $isNewFormat = true;
-                $startRow = 3;
-            } else {
-                // Check legacy row 5
-                $colJ = (string) $sheet->getCell('J5')->getValue();
-                if (str_contains(strtolower($colJ), 'desa')) {
-                    $isNewFormat = false;
-                    $startRow = 6;
-                }
-            }
+            [$format, $startRow] = $this->detectSheetFormat($sheet);
 
             $highestRow = $sheet->getHighestRow();
             for ($row = $startRow; $row <= $highestRow; $row++) {
-                $parsed = $this->parseRow($sheet, $row, $isNewFormat);
+                $parsed = $this->parseRow($sheet, $row, $format);
                 if ($parsed !== null) {
                     $total++;
                     if (count($preview) < 10) {
@@ -342,6 +927,25 @@ class ImportService
      */
     public function importFile(string $filePath): array
     {
+        if ($this->isSqlFile($filePath)) {
+            $inserted = 0;
+            $updated  = 0;
+
+            foreach ($this->parseSqlRows($filePath) as $parsed) {
+                if ($this->upsertParsedRow($parsed) === 'updated') {
+                    $updated++;
+                } else {
+                    $inserted++;
+                }
+            }
+
+            return [
+                'total'    => $inserted + $updated,
+                'inserted' => $inserted,
+                'updated'  => $updated,
+            ];
+        }
+
         $reader = IOFactory::createReaderForFile($filePath);
         $reader->setReadDataOnly(true);
         $spreadsheet = $reader->load($filePath);
@@ -351,47 +955,19 @@ class ImportService
 
         foreach ($spreadsheet->getSheetNames() as $sheetName) {
             $sheet = $spreadsheet->getSheetByName($sheetName);
-            $startRow = 3;
-            $isNewFormat = true;
-
-            $colM = (string) $sheet->getCell('M2')->getValue();
-            if (str_contains(strtolower($colM), 'desa')) {
-                $isNewFormat = true;
-                $startRow = 3;
-            } else {
-                $colJ = (string) $sheet->getCell('J5')->getValue();
-                if (str_contains(strtolower($colJ), 'desa')) {
-                    $isNewFormat = false;
-                    $startRow = 6;
-                }
-            }
+            [$format, $startRow] = $this->detectSheetFormat($sheet);
 
             $highestRow = $sheet->getHighestRow();
             for ($row = $startRow; $row <= $highestRow; $row++) {
-                $parsed = $this->parseRow($sheet, $row, $isNewFormat);
+                $parsed = $this->parseRow($sheet, $row, $format);
                 if ($parsed === null) {
                     continue;
                 }
 
                 // Upsert strategy: NIK + tanggal_pengukuran -> update or insert
-                $query = StuntingPatient::query();
-                if (!empty($parsed['nik'])) {
-                    $query->where('nik', $parsed['nik']);
-                } else {
-                    $query->where('nama', $parsed['nama'])->where('desa', $parsed['desa']);
-                }
-
-                if (!empty($parsed['tanggal_pengukuran'])) {
-                    $query->where('tanggal_pengukuran', $parsed['tanggal_pengukuran']);
-                }
-
-                $existing = $query->first();
-
-                if ($existing) {
-                    $existing->fill($parsed)->save();
+                if ($this->upsertParsedRow($parsed) === 'updated') {
                     $updated++;
                 } else {
-                    StuntingPatient::create($parsed);
                     $inserted++;
                 }
             }

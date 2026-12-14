@@ -59,6 +59,17 @@ class DashboardController extends Controller
     }
 
     /**
+     * Export Stunting Patient Data to SQL dump (INSERT statements).
+     */
+    public function exportSql(Request $request, \App\Modules\Stunting\Services\ExportService $exportService)
+    {
+        $filePath = $exportService->exportSql($request);
+        $filename = 'Data_Stunting_' . date('Ymd_His') . '.sql';
+
+        return response()->download($filePath, $filename)->deleteFileAfterSend(true);
+    }
+
+    /**
      * Clear all stunting records massively from database.
      */
     public function clearMassive()

@@ -300,8 +300,8 @@
                             </svg>
                         </span>
                         <div>
-                            <h3 class="text-sm font-bold text-white">Bulk Import Data Excel Stunting</h3>
-                            <p class="text-[11px] text-success-50">Pilih 1 atau beberapa file Excel sekaligus</p>
+                            <h3 class="text-sm font-bold text-white">Bulk Import Data Stunting</h3>
+                            <p class="text-[11px] text-success-50">Pilih 1 atau beberapa file Excel / SQL sekaligus</p>
                         </div>
                     </div>
                     <button @click="if(!importLoading) { showImportModal = false }"
@@ -327,12 +327,12 @@
                             </svg>
                             <span
                                 class="text-sm font-semibold text-ant-text group-hover:text-success-700 transition-colors">
-                                Klik atau seret file Excel ke sini
+                                Klik atau seret file Excel / SQL ke sini
                             </span>
-                            <span class="text-xs text-ant-secondary mt-1">Format: .xlsx / .xls — Maks. 20 file,
+                            <span class="text-xs text-ant-secondary mt-1">Format: .xlsx / .xls / .sql — Maks. 20 file,
                                 20MB/file</span>
-                            <input id="stunting-bulk-file" type="file" accept=".xlsx,.xls" multiple class="hidden"
-                                @change="handleBulkFileSelect($event)">
+                            <input id="stunting-bulk-file" type="file" accept=".xlsx,.xls,.sql" multiple
+                                class="hidden" @change="handleBulkFileSelect($event)">
                         </label>
 
                         {{-- File list preview --}}
