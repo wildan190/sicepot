@@ -32,6 +32,7 @@ Route::prefix('stunting')->name('stunting.')->group(function () {
         Route::post('/import/commit', [ImportController::class, 'commit'])->name('import.commit');
         Route::get('/import/template', [ImportController::class, 'downloadTemplate'])->name('import.template');
         Route::post('/import/bulk', [ImportController::class, 'bulkImport'])->name('import.bulk');
+        Route::get('/import/batch/{batchId}', [ImportController::class, 'batchStatus'])->name('import.batch-status');
         Route::delete('/clear-massive', [DashboardController::class, 'clearMassive'])->name('clear-massive');
         Route::post('/patients', [PatientController::class, 'store'])->name('patients.store');
         Route::put('/patients/{patient}', [PatientController::class, 'update'])->name('patients.update');

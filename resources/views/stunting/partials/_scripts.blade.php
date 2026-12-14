@@ -491,12 +491,24 @@
                             if (this.bulkProgress < 85) this.bulkProgress += 3;
                         }, 400);
 
+                        let isAsync = false;
                         try {
                             const res = await fetch('{{ route("stunting.import.bulk") }}', {
                                 method: 'POST',
                                 body: fd,
                             });
                             const json = await res.json();
+
+                            // Berkas besar → diproses di background (queue + batch), pantau progresnya.
+                            if (json.async && json.batch_id) {
+                                isAsync = true;
+                                clearInterval(progressInterval);
+                                this.bulkProgress = 5;
+                                this.bulkProgressLabel = 'Berkas besar terdeteksi — memproses di background...';
+                                await this.pollBatchProgress(json.batch_id);
+                                return;
+                            }
+
                             clearInterval(progressInterval);
                             this.bulkProgress = 100;
                             this.bulkResults = json.results || [];
@@ -512,8 +524,59 @@
                             this.importError = 'Terjadi kesalahan jaringan: ' + e.message;
                             this.importStep = 'pick';
                         } finally {
-                            this.importLoading = false;
+                            if (!isAsync) this.importLoading = false;
                         }
+                    },
+
+                    // Pantau progres batch import di background sampai selesai.
+                    async pollBatchProgress(batchId) {
+                        const url = '{{ route("stunting.import.batch-status", ["batchId" => "__BATCH__"]) }}'
+                            .replace('__BATCH__', encodeURIComponent(batchId));
+
+                        await new Promise((resolve) => {
+                            const timer = setInterval(async () => {
+                                try {
+                                    const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+                                    const json = await res.json();
+
+                                    if (!json.success) {
+                                        clearInterval(timer);
+                                        this.importError = json.message || 'Gagal memantau progres import.';
+                                        this.importStep = 'pick';
+                                        this.importLoading = false;
+                                        resolve();
+                                        return;
+                                    }
+
+                                    this.bulkProgress = Math.max(this.bulkProgress, json.progress ?? 0);
+                                    this.bulkProgressLabel = 'Memproses di background... ' +
+                                        (json.processed ?? 0) + '/' + (json.total ?? 0) + ' file (' + (json.progress ?? 0) + '%)';
+
+                                    if (json.finished || json.cancelled) {
+                                        clearInterval(timer);
+                                        this.bulkProgress = 100;
+                                        this.bulkResults = json.results || [];
+                                        this.bulkSummary = {
+                                            inserted: json.inserted ?? 0,
+                                            updated: json.updated ?? 0,
+                                            failed: json.failed ?? 0,
+                                        };
+                                        const okCount = this.bulkResults.filter(r => r.success).length;
+                                        this.importSuccessMsg = 'Import di background selesai. ' + okCount +
+                                            ' file berhasil dari ' + (json.total ?? 0) + ' file.';
+                                        this.importStep = 'done';
+                                        this.importLoading = false;
+                                        resolve();
+                                    }
+                                } catch (e) {
+                                    clearInterval(timer);
+                                    this.importError = 'Koneksi terputus saat memantau progres: ' + e.message;
+                                    this.importStep = 'pick';
+                                    this.importLoading = false;
+                                    resolve();
+                                }
+                            }, 2000);
+                        });
                     },
 
                     resetBulkImport() {
