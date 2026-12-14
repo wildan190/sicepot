@@ -1,12 +1,45 @@
+        @php
+            // Data server → JS disalurkan lewat data attribute di luar blok ini,
+            // supaya isi tag script murni JavaScript (bebas sintaks Blade) dan tidak
+            // memicu false-positive pada language server JS.
+            $stuntingConfig = [
+                'selectedDesa'   => $selectedDesa,
+                'selectedBulan'  => $selectedBulan,
+                'selectedTahun'  => $selectedTahun,
+                'selectedSearch' => $selectedSearch ?? '',
+                'defaultBulan'   => $defaultBulan,
+                'defaultTahun'   => $defaultTahun,
+                'patients'       => $patients,
+                'byDesa'         => $byDesa,
+                'monthlyTrend'   => $monthlyTrend ?? [],
+                'tbu'            => [$normalCount, $pendekCount, $sangatPendekCount],
+                'bbu'            => [$bbuGiziBaikCount, $bbuKurangCount, $bbuSangatKurangCount, $bbuRisikoLebihCount, $bbuLebihCount + $bbuObesitasCount],
+                'gender'         => [$lakiLaki, $perempuan],
+                'routes'         => [
+                    'statsJson'         => route('stunting.stats.json'),
+                    'importBulk'        => route('stunting.import.bulk'),
+                    'importBatchStatus' => route('stunting.import.batch-status', ['batchId' => '__BATCH__']),
+                    'importPreview'     => route('stunting.import.preview'),
+                    'importCommit'      => route('stunting.import.commit'),
+                    'clearMassive'      => route('stunting.clear-massive'),
+                    'aiParse'           => route('stunting.ai.parse'),
+                    'patientsStore'     => route('stunting.patients.store'),
+                ],
+            ];
+        @endphp
+        <div id="stunting-config" data-config='@json($stuntingConfig)' hidden></div>
+
         <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
         <script>
+            const CFG = JSON.parse(document.getElementById('stunting-config').dataset.config);
+
             function stuntingDashboard() {
                 return {
                     showGuideModal: false,
-                    selectedDesa: '{{ $selectedDesa }}',
-                    selectedBulan: '{{ $selectedBulan }}',
-                    selectedTahun: '{{ $selectedTahun }}',
-                    searchQuery: @json($selectedSearch ?? ''),
+                    selectedDesa: CFG.selectedDesa,
+                    selectedBulan: CFG.selectedBulan,
+                    selectedTahun: CFG.selectedTahun,
+                    searchQuery: CFG.selectedSearch,
                     stats: {},
 
                     // WhatsApp Direct Reminder (wa.me)
@@ -78,7 +111,7 @@
                     viewingPatient: null,
 
                     // Paginated patient data
-                    patientsData: @json($patients),
+                    patientsData: CFG.patients,
                     perPage: 15,
                     isTableLoading: false,
 
@@ -135,7 +168,7 @@
                             page: page,
                             per_page: this.perPage,
                         });
-                        fetch(`{{ route('stunting.stats.json') }}?${params}`)
+                        fetch(`${CFG.routes.statsJson}?${params}`)
                             .then(r => r.json())
                             .then(data => {
                                 this.stats = data;
@@ -160,8 +193,8 @@
 
                     clearFilters() {
                         this.selectedDesa = '';
-                        this.selectedBulan = '01';
-                        this.selectedTahun = '{{ $selectedTahun ?: (!empty($yearList) ? $yearList[0] : date('Y')) }}';
+                        this.selectedBulan = CFG.defaultBulan;
+                        this.selectedTahun = CFG.defaultTahun;
                         this.searchQuery = '';
                         this.applyFilters(1);
                     },
@@ -173,7 +206,7 @@
                             data: {
                                 labels: ['Normal', 'Pendek', 'Sangat Pendek'],
                                 datasets: [{
-                                    data: [{{ $normalCount }}, {{ $pendekCount }}, {{ $sangatPendekCount }}],
+                                    data: CFG.tbu,
                                     backgroundColor: ['#52c41a', '#faad14', '#ff4d4f'],
                                     borderWidth: 2,
                                     borderColor: '#fff',
@@ -188,7 +221,7 @@
                             data: {
                                 labels: ['Gizi Baik', 'Gizi Kurang', 'Sangat Kurang', 'Risiko Lebih', 'Gizi Lebih/Obesitas'],
                                 datasets: [{
-                                    data: [{{ $bbuGiziBaikCount }}, {{ $bbuKurangCount }}, {{ $bbuSangatKurangCount }}, {{ $bbuRisikoLebihCount }}, {{ $bbuLebihCount + $bbuObesitasCount }}],
+                                    data: CFG.bbu,
                                     backgroundColor: ['#52c41a', '#faad14', '#ff4d4f', '#faad14', '#722ed1'],
                                     borderWidth: 2,
                                     borderColor: '#fff',
@@ -203,7 +236,7 @@
                             data: {
                                 labels: ['Laki-laki', 'Perempuan'],
                                 datasets: [{
-                                    data: [{{ $lakiLaki }}, {{ $perempuan }}],
+                                    data: CFG.gender,
                                     backgroundColor: ['#1677ff', '#eb2f96'],
                                     borderWidth: 2,
                                     borderColor: '#fff',
@@ -213,7 +246,7 @@
                         });
 
                         // Per-desa bar chart
-                        const desaData = @json($byDesa);
+                        const desaData = CFG.byDesa;
                         this.desaChart = new Chart(document.getElementById('desaChart'), {
                             type: 'bar',
                             data: {
@@ -251,7 +284,7 @@
                         });
 
                         // Monthly Trend Candlestick Chart
-                        const monthlyData = @json($monthlyTrend ?? []);
+                        const monthlyData = CFG.monthlyTrend;
                         const monthLabels = monthlyData.map(m => {
                             if (!m.bulan_label) return '-';
                             const parts = m.bulan_label.split('-');
@@ -493,7 +526,7 @@
 
                         let isAsync = false;
                         try {
-                            const res = await fetch('{{ route("stunting.import.bulk") }}', {
+                            const res = await fetch(CFG.routes.importBulk, {
                                 method: 'POST',
                                 body: fd,
                             });
@@ -530,7 +563,7 @@
 
                     // Pantau progres batch import di background sampai selesai.
                     async pollBatchProgress(batchId) {
-                        const url = '{{ route("stunting.import.batch-status", ["batchId" => "__BATCH__"]) }}'
+                        const url = CFG.routes.importBatchStatus
                             .replace('__BATCH__', encodeURIComponent(batchId));
 
                         await new Promise((resolve) => {
@@ -609,7 +642,7 @@
                         fd.append('file', this.importFile);
                         fd.append('_token', document.querySelector('meta[name="csrf-token"]').content);
                         try {
-                            const res = await fetch('{{ route("stunting.import.preview") }}', { method: 'POST', body: fd });
+                            const res = await fetch(CFG.routes.importPreview, { method: 'POST', body: fd });
                             const json = await res.json();
                             if (json.success) {
                                 this.importPreview = json.data;
@@ -632,7 +665,7 @@
                         fd.append('temp_token', this.importTempToken);
                         fd.append('_token', document.querySelector('meta[name="csrf-token"]').content);
                         try {
-                            const res = await fetch('{{ route("stunting.import.commit") }}', { method: 'POST', body: fd });
+                            const res = await fetch(CFG.routes.importCommit, { method: 'POST', body: fd });
                             const json = await res.json();
                             if (json.success) {
                                 this.importSuccessMsg = json.message;
@@ -660,7 +693,7 @@
                         this.clearMassiveError = '';
                         try {
                             const token = document.querySelector('meta[name="csrf-token"]').content;
-                            const res = await fetch('{{ route("stunting.clear-massive") }}', {
+                            const res = await fetch(CFG.routes.clearMassive, {
                                 method: 'DELETE',
                                 headers: {
                                     'X-CSRF-TOKEN': token,
@@ -710,7 +743,7 @@
                         this.aiAddError = '';
                         try {
                             const token = document.querySelector('meta[name="csrf-token"]').getAttribute('content');
-                            const res = await fetch(`{{ route('stunting.ai.parse') }}`, {
+                            const res = await fetch(CFG.routes.aiParse, {
                                 method: 'POST',
                                 headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token, 'Accept': 'application/json' },
                                 body: JSON.stringify({ prompt: this.aiAddPrompt })
@@ -739,7 +772,7 @@
                         this.aiAddError = '';
                         try {
                             const token = document.querySelector('meta[name="csrf-token"]').getAttribute('content');
-                            const res = await fetch(`{{ route('stunting.patients.store') }}`, {
+                            const res = await fetch(CFG.routes.patientsStore, {
                                 method: 'POST',
                                 headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token, 'Accept': 'application/json' },
                                 body: JSON.stringify(this.newPatient)

@@ -3,6 +3,7 @@
 namespace App\Modules\Stunting\Services;
 
 use App\Modules\Stunting\Models\StuntingPatient;
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 
@@ -203,6 +204,24 @@ class DashboardService
             'monthlyTrend',
             'patients'
         );
+    }
+
+    /**
+     * Bulan terakhir (format 'm') yang memiliki data pengukuran pada tahun tertentu.
+     * Dipakai sebagai default filter bulan agar dashboard tidak tampil 0 ketika
+     * data tidak tersedia di bulan Januari.
+     */
+    public function getLatestMonth(?string $year = null): ?string
+    {
+        $q = StuntingPatient::query()->whereNotNull('tanggal_pengukuran');
+
+        if ($year) {
+            $q->whereYear('tanggal_pengukuran', $year);
+        }
+
+        $latest = $q->max('tanggal_pengukuran');
+
+        return $latest ? Carbon::parse($latest)->format('m') : null;
     }
 
     /**

@@ -20,10 +20,18 @@ class DashboardController extends Controller
 
         $defaultTahun = !empty($yearList) ? (string) $yearList[0] : (string) date('Y');
 
-        // Terapkan default bulan (01 = Januari) dan tahun ke request SEBELUM getStatsData,
+        // Tahun efektif: dari request bila ada, atau tahun terbaru yang punya data.
+        $effectiveTahun = $request->input('tahun') ?: $defaultTahun;
+
+        // Default bulan = bulan terakhir yang memiliki data pada tahun efektif.
+        // Mencegah dashboard tampil serba 0 saat data tidak tersedia di bulan Januari.
+        $defaultBulan = $this->service->getLatestMonth($effectiveTahun)
+            ?? str_pad((string) date('m'), 2, '0', STR_PAD_LEFT);
+
+        // Terapkan default bulan dan tahun ke request SEBELUM getStatsData,
         // agar baseQuery ikut terfilter saat reload tanpa query string.
         if (!$request->has('bulan')) {
-            $request->merge(['bulan' => '01']);
+            $request->merge(['bulan' => $defaultBulan]);
         }
         if (!$request->has('tahun')) {
             $request->merge(['tahun' => $defaultTahun]);
@@ -38,6 +46,8 @@ class DashboardController extends Controller
             'selectedBulan'  => $request->input('bulan'),
             'selectedTahun'  => $request->input('tahun'),
             'selectedSearch' => $request->input('search', ''),
+            'defaultBulan'   => $defaultBulan,
+            'defaultTahun'   => $defaultTahun,
         ]));
     }
 
