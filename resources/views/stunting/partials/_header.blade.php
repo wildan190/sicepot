@@ -42,6 +42,18 @@
                             <span>Ekspor</span>
                         </a>
 
+                        <!-- Ekspor SQL -->
+                        <a :href="'{{ route('stunting.export.sql') }}?desa=' + encodeURIComponent(selectedDesa || '') + '&bulan=' + encodeURIComponent(selectedBulan || '') + '&tahun=' + encodeURIComponent(selectedTahun || '') + '&search=' + encodeURIComponent(searchQuery || '')"
+                            class="ant-btn ant-btn-default"
+                            title="Ekspor Data ke Format SQL (.sql)">
+                            <svg class="w-3.5 h-3.5 shrink-0 text-primary" fill="none" stroke="currentColor"
+                                viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                    d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4" />
+                            </svg>
+                            <span>Ekspor SQL</span>
+                        </a>
+
                         <!-- Laporan Eksekutif SPM Stunting -->
                         <a :href="'{{ route('stunting.report.executive') }}?desa=' + encodeURIComponent(selectedDesa || '') + '&bulan=' + encodeURIComponent(selectedBulan || '') + '&tahun=' + encodeURIComponent(selectedTahun || '')"
                             target="_blank" title="Cetak Ringkasan Eksekutif SPM Dinkes Stunting"
@@ -82,8 +94,8 @@
                             <span>Unduh Template</span>
                         </a>
 
-                        <!-- Import Excel / CSV -->
-                        <button @click="showImportModal = true" type="button" title="Import Data Excel e-PPGBM"
+                        <!-- Import Excel / SQL -->
+                        <button @click="showImportModal = true" type="button" title="Import Data Excel (e-PPGBM) atau Dump SQL"
                             class="ant-btn ant-btn-success">
                             <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"

@@ -12,7 +12,30 @@ use PhpOffice\PhpSpreadsheet\Style\Alignment;
 
 class ExportService
 {
-    public function exportExcel(Request $request): string
+    /**
+     * Kolom yang disertakan pada dump SQL, urut sesuai skema tabel stunting_patients.
+     */
+    private const SQL_COLUMNS = [
+        'nik', 'nama', 'jenis_kelamin', 'tanggal_lahir', 'bb_lahir', 'tb_lahir',
+        'nama_ortu', 'prov', 'kab_kota', 'kec', 'puskesmas', 'desa', 'posyandu',
+        'rt', 'rw', 'alamat', 'no_telepon', 'usia_saat_ukur',
+        'tanggal_pengukuran', 'berat', 'tinggi', 'cara_ukur', 'lila',
+        'bbu_kategori', 'bbu_zscore', 'tbu_kategori', 'tbu_zscore',
+        'bbtb_kategori', 'bbtb_zscore', 'naik_berat_badan',
+        'jml_vit_a', 'kpsp', 'kia', 'kelas_ibu', 'mbg',
+        'test_mantoux', 'test_hemoglobin', 'konsul_spa',
+    ];
+
+    /**
+     * Field tanggal (diformat Y-m-d) dan field numerik pada dump SQL.
+     */
+    private const SQL_DATE_FIELDS  = ['tanggal_lahir', 'tanggal_pengukuran'];
+    private const SQL_FLOAT_FIELDS = ['bb_lahir', 'tb_lahir', 'berat', 'tinggi', 'lila', 'bbu_zscore', 'tbu_zscore', 'bbtb_zscore'];
+
+    /**
+     * Bangun query terfilter dari request (dipakai bersama oleh Excel & SQL export).
+     */
+    private function buildQuery(Request $request): \Illuminate\Database\Eloquent\Builder
     {
         $desa   = $request->input('desa');
         $bulan  = $request->input('bulan');
@@ -31,7 +54,85 @@ class ExportService
             });
         }
 
-        $patients = $query->orderBy('desa')->orderBy('nama')->get();
+        return $query;
+    }
+
+    /**
+     * Export data Stunting ke berkas dump SQL (statement INSERT, kompatibel PostgreSQL & MySQL).
+     */
+    public function exportSql(Request $request): string
+    {
+        $patients = $this->buildQuery($request)->orderBy('id')->get();
+
+        $cols       = self::SQL_COLUMNS;
+        $colList    = implode(', ', $cols);
+        $chunkSize  = 100;
+
+        $sql  = "--\n";
+        $sql .= "-- SICEPOT — Dump Data Balita Stunting\n";
+        $sql .= "-- Diekspor : " . now()->format('Y-m-d H:i:s') . "\n";
+        $sql .= "-- Total    : " . $patients->count() . " data\n";
+        $sql .= "-- Filter   : Desa=" . ($request->input('desa') ?: 'Semua')
+              . " | Bulan=" . ($request->input('bulan') ?: '-')
+              . " | Tahun=" . ($request->input('tahun') ?: '-') . "\n";
+        $sql .= "--\n\n";
+
+        foreach ($patients->chunk($chunkSize) as $chunk) {
+            $tuples = [];
+            foreach ($chunk as $p) {
+                $values = [];
+                foreach ($cols as $field) {
+                    $values[] = $this->sqlLiteral($field, $p->{$field});
+                }
+                $tuples[] = '  (' . implode(', ', $values) . ')';
+            }
+
+            $sql .= "INSERT INTO stunting_patients ({$colList}) VALUES\n"
+                  . implode(",\n", $tuples) . ";\n\n";
+        }
+
+        $tempPath = storage_path('app/temp_exports');
+        if (!file_exists($tempPath)) {
+            mkdir($tempPath, 0755, true);
+        }
+        $fullPath = $tempPath . '/Data_Stunting_' . date('Ymd_His') . '.sql';
+        file_put_contents($fullPath, $sql);
+
+        return $fullPath;
+    }
+
+    /**
+     * Ubah satu nilai menjadi literal SQL (NULL / angka / string ter-escape).
+     */
+    private function sqlLiteral(string $field, mixed $value): string
+    {
+        if ($value === null || $value === '') {
+            return 'NULL';
+        }
+
+        if (in_array($field, self::SQL_DATE_FIELDS, true)) {
+            $date = $value instanceof \DateTimeInterface ? $value : \Carbon\Carbon::parse($value);
+            return "'" . $date->format('Y-m-d') . "'";
+        }
+
+        if (in_array($field, self::SQL_FLOAT_FIELDS, true)) {
+            return is_numeric($value) ? (string) (float) $value : 'NULL';
+        }
+
+        if ($field === 'jml_vit_a') {
+            return is_numeric($value) ? (string) (int) $value : 'NULL';
+        }
+
+        return "'" . str_replace("'", "''", (string) $value) . "'";
+    }
+
+    public function exportExcel(Request $request): string
+    {
+        $patients = $this->buildQuery($request)->orderBy('desa')->orderBy('nama')->get();
+
+        $desa  = $request->input('desa');
+        $bulan = $request->input('bulan');
+        $tahun = $request->input('tahun');
 
         $spreadsheet = new Spreadsheet();
         $sheet = $spreadsheet->getActiveSheet();

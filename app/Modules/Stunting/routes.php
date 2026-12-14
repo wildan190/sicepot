@@ -19,6 +19,9 @@ Route::prefix('stunting')->name('stunting.')->group(function () {
     // Export Excel
     Route::get('/export/excel', [DashboardController::class, 'exportExcel'])->name('export.excel');
 
+    // Export SQL (dump INSERT)
+    Route::get('/export/sql', [DashboardController::class, 'exportSql'])->name('export.sql');
+
     // Laporan Eksekutif
     Route::get('/report/executive', [DashboardController::class, 'executiveReport'])->name('report.executive');
 
