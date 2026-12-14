@@ -13,6 +13,17 @@ class ImportController extends Controller
     public function __construct(protected ImportService $service) {}
 
     /**
+     * Longgarkan limit PHP khusus proses import (file besar bisa ribuan baris).
+     * Ini hanya berlaku untuk request ini, tidak mengubah limit global aplikasi.
+     */
+    private function relaxLimits(): void
+    {
+        @ini_set('memory_limit', '512M');
+        @ini_set('max_execution_time', '0');
+        @set_time_limit(0);
+    }
+
+    /**
      * Unduh berkas template Excel lengkap (semua kolom) untuk import data Stunting.
      */
     public function downloadTemplate()
@@ -28,6 +39,8 @@ class ImportController extends Controller
      */
     public function preview(Request $request)
     {
+        $this->relaxLimits();
+
         $request->validate([
             'file' => 'required|file|extensions:xlsx,xls,sql|max:51200',
         ]);
@@ -57,6 +70,8 @@ class ImportController extends Controller
      */
     public function commit(Request $request)
     {
+        $this->relaxLimits();
+
         $request->validate(['temp_token' => 'required|string']);
 
         $tempPath = $request->input('temp_token');
@@ -93,6 +108,8 @@ class ImportController extends Controller
      */
     public function bulkImport(Request $request)
     {
+        $this->relaxLimits();
+
         $request->validate([
             'files'   => 'required|array|min:1|max:20',
             'files.*' => 'required|file|extensions:xlsx,xls,sql|max:51200',
