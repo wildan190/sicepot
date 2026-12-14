@@ -97,3 +97,154 @@
                     </div>
                 </div>
             </div>
+
+            {{-- KPI: STATUS GIZI ANTROPOMETRI (TB/U, BB/U, BB/TB) --}}
+            <div>
+                <div class="flex items-center justify-between mb-2.5">
+                    <div class="flex items-center gap-2">
+                        <span class="w-2 h-2 rounded-full bg-primary"></span>
+                        <h3 class="text-xs font-bold text-ant-title uppercase tracking-wider">Status Gizi Antropometri</h3>
+                        <span class="text-[11px] text-ant-secondary font-normal">(Indeks TB/U, BB/U &amp; BB/TB)</span>
+                    </div>
+                    <button @click="showGuideModal = true" type="button"
+                        class="ant-btn ant-btn-text ant-btn-sm text-primary">
+                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                        </svg>
+                        <span>Penjelasan Indikator</span>
+                    </button>
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+
+                    {{-- TB/U (Stunting) --}}
+                    <div class="bg-white rounded-ant-lg border border-ant-split shadow-ant-card p-4">
+                        <div class="flex items-start justify-between mb-3">
+                            <div>
+                                <p class="text-sm font-semibold text-ant-title">TB/U</p>
+                                <p class="text-[11px] text-ant-secondary">Tinggi Badan menurut Umur</p>
+                            </div>
+                            <span class="ant-tag ant-tag-red">Stunting</span>
+                        </div>
+                        <div class="space-y-2 text-xs">
+                            <div class="flex items-center justify-between">
+                                <span class="flex items-center gap-1.5"><span
+                                        class="w-2.5 h-2.5 rounded-full bg-success inline-block"></span>Normal</span>
+                                <span class="font-semibold text-ant-title"
+                                    x-text="stats.normalCount ?? '{{ $normalCount }}'"></span>
+                            </div>
+                            <div class="flex items-center justify-between">
+                                <span class="flex items-center gap-1.5"><span
+                                        class="w-2.5 h-2.5 rounded-full bg-warning inline-block"></span>Pendek</span>
+                                <span class="font-semibold text-ant-title"
+                                    x-text="stats.pendekCount ?? '{{ $pendekCount }}'"></span>
+                            </div>
+                            <div class="flex items-center justify-between">
+                                <span class="flex items-center gap-1.5"><span
+                                        class="w-2.5 h-2.5 rounded-full bg-danger inline-block"></span>Sangat Pendek</span>
+                                <span class="font-semibold text-ant-title"
+                                    x-text="stats.sangatPendekCount ?? '{{ $sangatPendekCount }}'"></span>
+                            </div>
+                        </div>
+                        <div class="mt-3 pt-3 border-t border-ant-split flex items-center justify-between text-xs">
+                            <span class="text-ant-secondary">Total Stunting</span>
+                            <span class="font-bold text-danger"
+                                x-text="(stats.pendekCount ?? {{ $pendekCount }}) + (stats.sangatPendekCount ?? {{ $sangatPendekCount }})"></span>
+                        </div>
+                    </div>
+
+                    {{-- BB/U (Underweight) --}}
+                    <div class="bg-white rounded-ant-lg border border-ant-split shadow-ant-card p-4">
+                        <div class="flex items-start justify-between mb-3">
+                            <div>
+                                <p class="text-sm font-semibold text-ant-title">BB/U</p>
+                                <p class="text-[11px] text-ant-secondary">Berat Badan menurut Umur</p>
+                            </div>
+                            <span class="ant-tag ant-tag-gold">Underweight</span>
+                        </div>
+                        <div class="space-y-2 text-xs">
+                            <div class="flex items-center justify-between">
+                                <span class="flex items-center gap-1.5"><span
+                                        class="w-2.5 h-2.5 rounded-full bg-success inline-block"></span>Gizi Baik</span>
+                                <span class="font-semibold text-ant-title"
+                                    x-text="stats.bbuGiziBaikCount ?? '{{ $bbuGiziBaikCount }}'"></span>
+                            </div>
+                            <div class="flex items-center justify-between">
+                                <span class="flex items-center gap-1.5"><span
+                                        class="w-2.5 h-2.5 rounded-full bg-warning inline-block"></span>Gizi Kurang</span>
+                                <span class="font-semibold text-ant-title"
+                                    x-text="stats.bbuKurangCount ?? '{{ $bbuKurangCount }}'"></span>
+                            </div>
+                            <div class="flex items-center justify-between">
+                                <span class="flex items-center gap-1.5"><span
+                                        class="w-2.5 h-2.5 rounded-full bg-danger inline-block"></span>Gizi Sangat
+                                    Kurang</span>
+                                <span class="font-semibold text-ant-title"
+                                    x-text="stats.bbuSangatKurangCount ?? '{{ $bbuSangatKurangCount }}'"></span>
+                            </div>
+                            <div class="flex items-center justify-between">
+                                <span class="flex items-center gap-1.5"><span
+                                        class="w-2.5 h-2.5 rounded-full bg-primary-400 inline-block"></span>Risiko
+                                    Lebih</span>
+                                <span class="font-semibold text-ant-title"
+                                    x-text="stats.bbuRisikoLebihCount ?? '{{ $bbuRisikoLebihCount }}'"></span>
+                            </div>
+                            <div class="flex items-center justify-between">
+                                <span class="flex items-center gap-1.5"><span
+                                        class="w-2.5 h-2.5 rounded-full bg-[#722ed1] inline-block"></span>Gizi
+                                    Lebih/Obesitas</span>
+                                <span class="font-semibold text-ant-title"
+                                    x-text="(stats.bbuLebihCount ?? {{ $bbuLebihCount }}) + (stats.bbuObesitasCount ?? {{ $bbuObesitasCount }})"></span>
+                            </div>
+                        </div>
+                        <div class="mt-3 pt-3 border-t border-ant-split flex items-center justify-between text-xs">
+                            <span class="text-ant-secondary">Total Gizi Kurang</span>
+                            <span class="font-bold text-warning-600"
+                                x-text="(stats.bbuKurangCount ?? {{ $bbuKurangCount }}) + (stats.bbuSangatKurangCount ?? {{ $bbuSangatKurangCount }})"></span>
+                        </div>
+                    </div>
+
+                    {{-- BB/TB (Wasting) --}}
+                    <div class="bg-white rounded-ant-lg border border-ant-split shadow-ant-card p-4">
+                        <div class="flex items-start justify-between mb-3">
+                            <div>
+                                <p class="text-sm font-semibold text-ant-title">BB/TB</p>
+                                <p class="text-[11px] text-ant-secondary">Berat Badan menurut Tinggi Badan</p>
+                            </div>
+                            <span class="ant-tag ant-tag-purple">Wasting</span>
+                        </div>
+                        <div class="space-y-2 text-xs">
+                            <div class="flex items-center justify-between">
+                                <span class="flex items-center gap-1.5"><span
+                                        class="w-2.5 h-2.5 rounded-full bg-success inline-block"></span>Gizi
+                                    Baik/Normal</span>
+                                <span class="font-semibold text-ant-title"
+                                    x-text="stats.bbtbGiziBaikCount ?? '{{ $bbtbGiziBaikCount }}'"></span>
+                            </div>
+                            <div class="flex items-center justify-between">
+                                <span class="flex items-center gap-1.5"><span
+                                        class="w-2.5 h-2.5 rounded-full bg-warning inline-block"></span>Gizi Kurang</span>
+                                <span class="font-semibold text-ant-title"
+                                    x-text="stats.bbtbGiziKurangCount ?? '{{ $bbtbGiziKurangCount }}'"></span>
+                            </div>
+                            <div class="flex items-center justify-between">
+                                <span class="flex items-center gap-1.5"><span
+                                        class="w-2.5 h-2.5 rounded-full bg-[#722ed1] inline-block"></span>Gizi Lebih</span>
+                                <span class="font-semibold text-ant-title"
+                                    x-text="stats.bbtbGiziLebihCount ?? '{{ $bbtbGiziLebihCount }}'"></span>
+                            </div>
+                            <div class="flex items-center justify-between">
+                                <span class="flex items-center gap-1.5"><span
+                                        class="w-2.5 h-2.5 rounded-full bg-[#eb2f96] inline-block"></span>Obesitas</span>
+                                <span class="font-semibold text-ant-title"
+                                    x-text="stats.bbtbObesitasCount ?? '{{ $bbtbObesitasCount }}'"></span>
+                            </div>
+                        </div>
+                        <div class="mt-3 pt-3 border-t border-ant-split flex items-center justify-between text-xs">
+                            <span class="text-ant-secondary">Total Wasting</span>
+                            <span class="font-bold text-warning-600"
+                                x-text="stats.bbtbGiziKurangCount ?? '{{ $bbtbGiziKurangCount }}'"></span>
+                        </div>
+                    </div>
+                </div>
+            </div>
