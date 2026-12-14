@@ -1,6 +1,6 @@
         <!-- MAIN DASHBOARD CONTENT -->
         <div class="min-h-screen bg-ant-layout py-6">
-            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+            <div class="w-full px-4 sm:px-6 lg:px-8 space-y-6">
 
                 <!-- FILTER BAR -->
                 <div class="ant-card ant-card-body">
