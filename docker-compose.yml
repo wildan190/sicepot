@@ -1,9 +1,10 @@
 # =========================================================
-# Sicepot — stack deploy Coolify (app + MySQL)
+# Sicepot — stack deploy Coolify (app + MySQL + Redis)
 # ---------------------------------------------------------
 # - app   : image di-build di GitHub Actions lalu di-push ke GHCR.
 #           Coolify HANYA pull image ini (tidak build).
 # - mysql : MySQL 8, bisa dibuka dari TablePlus Mac via host port.
+# - redis : backend queue (import berkas besar diproses di background).
 #
 # Semua nilai ${...} bisa diisi dari Environment Variables Coolify.
 # =========================================================
@@ -34,7 +35,16 @@ services:
 
       SESSION_DRIVER: database
       CACHE_STORE: database
-      QUEUE_CONNECTION: database
+      # Queue memakai Redis agar import besar diproses di background (worker terpisah).
+      QUEUE_CONNECTION: redis
+      REDIS_CLIENT: predis
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: "null"
+      # Harus > timeout job import (900s) supaya job tidak di-retry saat masih berjalan.
+      REDIS_QUEUE_RETRY_AFTER: "960"
+      # Total ukuran berkas (byte) yang memicu mode background. Default 1 MB.
+      STUNTING_IMPORT_ASYNC_THRESHOLD_BYTES: ${STUNTING_IMPORT_ASYNC_THRESHOLD_BYTES:-1048576}
 
       # Jalankan migrate otomatis saat container start
       RUN_MIGRATIONS: "true"
@@ -52,6 +62,8 @@ services:
 
     depends_on:
       mysql:
+        condition: service_healthy
+      redis:
         condition: service_healthy
 
     # Trafik publik diarahkan Coolify/Traefik ke port 80 container ini.
@@ -127,6 +139,43 @@ services:
     # Manfaatkan swap server (8GB) agar MySQL tidak kena OOM-kill.
     memswap_limit: 2848M
     mem_swappiness: 60
+
+  # ── Redis: backend queue untuk import besar (proses di background) ──
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+
+    # Queue tidak boleh kehilangan data → noeviction (bukan LRU).
+    # Persistensi ke disk dimatikan karena data queue bersifat sementara.
+    command:
+      - redis-server
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+      - --maxmemory
+      - 128mb
+      - --maxmemory-policy
+      - noeviction
+
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 192M
+        reservations:
+          cpus: "0.05"
+          memory: 32M
+
+    memswap_limit: 448M
+    mem_swappiness: 30
 
 volumes:
   sicepot_mysql_data:
