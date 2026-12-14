@@ -4,8 +4,10 @@ namespace App\Modules\Stunting\Services;
 
 use App\Modules\Stunting\Models\StuntingPatient;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
+use PhpOffice\PhpSpreadsheet\Reader\IReadFilter;
 use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
@@ -847,36 +849,174 @@ class ImportService
     }
 
     /**
-     * Upsert satu baris hasil parsing: update bila sudah ada, insert bila belum.
-     * Mengembalikan 'updated' atau 'inserted'.
+     * Simpan sekumpulan baris hasil parsing secara batch (upsert per 500 baris).
+     * Menggantikan upsert per-baris agar jumlah query tidak meledak (N+1) pada file besar
+     * yang menjadi penyebab timeout / koneksi database terputus saat import di produksi.
+     *
+     * @param  array<int, array>  $rows
+     * @return array{inserted: int, updated: int}
      */
-    private function upsertParsedRow(array $parsed): string
+    private function persistParsedRows(array $rows): array
     {
-        $parsed = array_map(
-            fn($value) => is_string($value) ? $this->cleanText($value) : $value,
-            $parsed
-        );
+        $inserted = 0;
+        $updated  = 0;
+
+        foreach (array_chunk($rows, 500) as $chunk) {
+            $result    = $this->persistChunk($chunk);
+            $inserted += $result['inserted'];
+            $updated  += $result['updated'];
+        }
+
+        return ['inserted' => $inserted, 'updated' => $updated];
+    }
+
+    /**
+     * Tulis satu chunk: pre-load data existing (satu query), lalu insert/update massal
+     * dalam satu transaksi.
+     *
+     * @param  array<int, array>  $chunk
+     * @return array{inserted: int, updated: int}
+     */
+    private function persistChunk(array $chunk): array
+    {
+        $now = now()->toDateTimeString();
+
+        // Bersihkan teks dan buang duplikat dalam satu chunk (entri terakhir menang).
+        $unique = [];
+        foreach ($chunk as $row) {
+            $row = array_map(
+                fn($value) => is_string($value) ? $this->cleanText($value) : $value,
+                $row
+            );
+            $unique[$this->dedupeKey($row)] = $row;
+        }
+
+        if (empty($unique)) {
+            return ['inserted' => 0, 'updated' => 0];
+        }
+
+        $existing = $this->loadExistingMap($unique);
+
+        $toInsert = [];
+        $toUpdate = [];
+        foreach ($unique as $key => $row) {
+            if (isset($existing[$key])) {
+                $row['id']         = $existing[$key];
+                $row['updated_at'] = $now;
+                $toUpdate[]        = $row;
+            } else {
+                $row['created_at'] = $now;
+                $row['updated_at'] = $now;
+                $toInsert[]        = $row;
+            }
+        }
+
+        DB::transaction(function () use ($toInsert, $toUpdate) {
+            if (!empty($toInsert)) {
+                StuntingPatient::insert($toInsert);
+            }
+            if (!empty($toUpdate)) {
+                StuntingPatient::upsert($toUpdate, ['id'], (new StuntingPatient())->getFillable());
+            }
+        });
+
+        return ['inserted' => count($toInsert), 'updated' => count($toUpdate)];
+    }
+
+    /**
+     * Kunci dedup/upsert: NIK + tanggal pengukuran bila NIK ada, jika tidak Nama + Desa.
+     */
+    private function dedupeKey(array $row): string
+    {
+        return $this->baseKey($row) . '|' . ($row['tanggal_pengukuran'] ?? '');
+    }
+
+    private function baseKey(array $row): string
+    {
+        if (!empty($row['nik'])) {
+            return 'nik:' . $row['nik'];
+        }
+
+        return 'nm:' . ($row['nama'] ?? '') . '|' . ($row['desa'] ?? '');
+    }
+
+    /**
+     * Ambil peta id data existing untuk seluruh kunci pada chunk dalam SATU query.
+     *
+     * @param  array<string, array>  $rows
+     * @return array<string, int>
+     */
+    private function loadExistingMap(array $rows): array
+    {
+        $niks     = [];
+        $namaDesa = [];
+
+        foreach ($rows as $row) {
+            if (!empty($row['nik'])) {
+                $niks[$row['nik']] = true;
+            } else {
+                $namaDesa[$row['nama'] . "\0" . ($row['desa'] ?? '')] = [$row['nama'], $row['desa'] ?? ''];
+            }
+        }
+
+        if (empty($niks) && empty($namaDesa)) {
+            return [];
+        }
 
         $query = StuntingPatient::query();
-        if (!empty($parsed['nik'])) {
-            $query->where('nik', $parsed['nik']);
-        } else {
-            $query->where('nama', $parsed['nama'])->where('desa', $parsed['desa'] ?? '');
+        $query->where(function ($q) use ($niks, $namaDesa) {
+            $hasClause = false;
+
+            if (!empty($niks)) {
+                $q->whereIn('nik', array_keys($niks));
+                $hasClause = true;
+            }
+
+            foreach ($namaDesa as [$nama, $desa]) {
+                if (!$hasClause) {
+                    $q->where(fn($sub) => $sub->where('nama', $nama)->where('desa', $desa));
+                    $hasClause = true;
+                } else {
+                    $q->orWhere(fn($sub) => $sub->where('nama', $nama)->where('desa', $desa));
+                }
+            }
+        });
+
+        $map      = []; // kunci pasti (base + tanggal)
+        $fallback = []; // kunci tanpa tanggal, untuk baris yang tgl pengukurannya kosong
+
+        foreach ($query->get(['id', 'nik', 'nama', 'desa', 'tanggal_pengukuran']) as $model) {
+            $base = !empty($model->nik)
+                ? 'nik:' . $model->nik
+                : 'nm:' . $model->nama . '|' . ($model->desa ?? '');
+            $date = $model->tanggal_pengukuran ? $model->tanggal_pengukuran->format('Y-m-d') : '';
+
+            $map[$base . '|' . $date] ??= $model->id;
+            $fallback[$base] ??= $model->id;
         }
 
-        if (!empty($parsed['tanggal_pengukuran'])) {
-            $query->where('tanggal_pengukuran', $parsed['tanggal_pengukuran']);
+        foreach ($fallback as $base => $id) {
+            $map[$base . '|'] ??= $id;
         }
 
-        $existing = $query->first();
+        return $map;
+    }
 
-        if ($existing) {
-            $existing->fill($parsed)->save();
-            return 'updated';
-        }
+    /**
+     * Muat workbook Excel dengan read filter kolom (A–AP) untuk menekan pemakaian memori.
+     */
+    private function loadSpreadsheet(string $filePath): Spreadsheet
+    {
+        $reader = IOFactory::createReaderForFile($filePath);
+        $reader->setReadDataOnly(true);
+        $reader->setReadFilter(new class implements IReadFilter {
+            public function readCell(string $columnAddress, int $row, string $worksheetName = ''): bool
+            {
+                return Coordinate::columnIndexFromString($columnAddress) <= 42;
+            }
+        });
 
-        StuntingPatient::create($parsed);
-        return 'inserted';
+        return $reader->load($filePath);
     }
 
     /**
@@ -893,9 +1033,7 @@ class ImportService
             ];
         }
 
-        $reader = IOFactory::createReaderForFile($filePath);
-        $reader->setReadDataOnly(true);
-        $spreadsheet = $reader->load($filePath);
+        $spreadsheet = $this->loadSpreadsheet($filePath);
 
         $preview = [];
         $total   = 0;
@@ -916,6 +1054,9 @@ class ImportService
             }
         }
 
+        $spreadsheet->disconnectWorksheets();
+        unset($spreadsheet);
+
         return [
             'total_rows'      => $total,
             'preview_samples' => $preview,
@@ -928,50 +1069,41 @@ class ImportService
     public function importFile(string $filePath): array
     {
         if ($this->isSqlFile($filePath)) {
-            $inserted = 0;
-            $updated  = 0;
-
-            foreach ($this->parseSqlRows($filePath) as $parsed) {
-                if ($this->upsertParsedRow($parsed) === 'updated') {
-                    $updated++;
-                } else {
-                    $inserted++;
-                }
-            }
+            $result = $this->persistParsedRows($this->parseSqlRows($filePath));
 
             return [
-                'total'    => $inserted + $updated,
-                'inserted' => $inserted,
-                'updated'  => $updated,
+                'total'    => $result['inserted'] + $result['updated'],
+                'inserted' => $result['inserted'],
+                'updated'  => $result['updated'],
             ];
         }
 
-        $reader = IOFactory::createReaderForFile($filePath);
-        $reader->setReadDataOnly(true);
-        $spreadsheet = $reader->load($filePath);
+        $spreadsheet = $this->loadSpreadsheet($filePath);
 
         $inserted = 0;
         $updated  = 0;
 
         foreach ($spreadsheet->getSheetNames() as $sheetName) {
-            $sheet = $spreadsheet->getSheetByName($sheetName);
+            $sheet     = $spreadsheet->getSheetByName($sheetName);
             [$format, $startRow] = $this->detectSheetFormat($sheet);
 
+            $rows       = [];
             $highestRow = $sheet->getHighestRow();
             for ($row = $startRow; $row <= $highestRow; $row++) {
                 $parsed = $this->parseRow($sheet, $row, $format);
-                if ($parsed === null) {
-                    continue;
-                }
-
-                // Upsert strategy: NIK + tanggal_pengukuran -> update or insert
-                if ($this->upsertParsedRow($parsed) === 'updated') {
-                    $updated++;
-                } else {
-                    $inserted++;
+                if ($parsed !== null) {
+                    $rows[] = $parsed;
                 }
             }
+
+            // Upsert strategy: NIK + tanggal_pengukuran -> update or insert (batch per sheet)
+            $result    = $this->persistParsedRows($rows);
+            $inserted += $result['inserted'];
+            $updated  += $result['updated'];
         }
+
+        $spreadsheet->disconnectWorksheets();
+        unset($spreadsheet);
 
         return [
             'total'    => $inserted + $updated,

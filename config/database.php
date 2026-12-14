@@ -60,7 +60,9 @@ return [
             'strict' => true,
             'engine' => null,
             'options' => extension_loaded('pdo_mysql') ? array_filter([
-                Mysql::ATTR_SSL_CA => env('MYSQL_ATTR_SSL_CA'),
+                Mysql::ATTR_SSL_CA       => env('MYSQL_ATTR_SSL_CA'),
+                PDO::ATTR_TIMEOUT        => (int) env('DB_CONNECT_TIMEOUT', 60),
+                Mysql::ATTR_INIT_COMMAND => 'SET SESSION wait_timeout=600, interactive_timeout=600, net_read_timeout=600, net_write_timeout=600',
             ]) : [],
         ],
 
@@ -80,7 +82,9 @@ return [
             'strict' => true,
             'engine' => null,
             'options' => extension_loaded('pdo_mysql') ? array_filter([
-                Mysql::ATTR_SSL_CA => env('MYSQL_ATTR_SSL_CA'),
+                Mysql::ATTR_SSL_CA       => env('MYSQL_ATTR_SSL_CA'),
+                PDO::ATTR_TIMEOUT        => (int) env('DB_CONNECT_TIMEOUT', 60),
+                Mysql::ATTR_INIT_COMMAND => 'SET SESSION wait_timeout=600, interactive_timeout=600, net_read_timeout=600, net_write_timeout=600',
             ]) : [],
         ],
 
